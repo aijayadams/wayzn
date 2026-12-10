@@ -18,8 +18,11 @@ LOCAL_NUMBERS = [
     # unique id of the earlier percent entity, so the entity id stays the same.
     ("open_inches", "Open position", 2.7, 16.8, 0.1, "in", NumberMode.SLIDER, "mdi:arrow-expand-horizontal",
      "open_percent"),
-    ("presence_threshold", "Presence threshold", 0.3, 10, 0.1, None, NumberMode.BOX, "mdi:motion-sensor", None),
-    ("occupied_threshold", "Occupied threshold", 0.2, 5, 0.05, None, NumberMode.BOX, "mdi:shield-alert-outline", None),
+    # Auto-open level (the v2 detector's presence score). 0.5 minimum: an empty doorway scores up to ~0.25.
+    ("presence_threshold", "Presence threshold", 0.5, 10, 0.1, None, NumberMode.BOX, "mdi:motion-sensor", None),
+    # The safety level that blocks and reverses closing (v2's single-pixel peak). The door allows 0.4..0.6:
+    # 0.6 is its default and the least sensitive it may be made (at 0.8+ labelled dogs were missed).
+    ("occupied_threshold", "Occupied threshold", 0.4, 0.6, 0.05, None, NumberMode.BOX, "mdi:shield-alert-outline", None),
     # The door's full travel in inches, as a check and a reference: a calibration that measures more
     # than 2 % off is rejected and retried, and it lets the door zero itself as closed when its motor
     # controller restarts at the closed end mid-calibration. 0 = none. Set it from a good calibration
@@ -44,9 +47,9 @@ async def async_setup_entry(
 
 
 class LocalSettingNumber(LocalSettingEntity, NumberEntity):
-    """Open position is in inches of door opening; thresholds are the Grid-EYE
-    detector's summed-excess scores (lower = more sensitive). Occupied (the safety level
-    that blocks and reverses closing) must not exceed presence; the door enforces it."""
+    """Open position is in inches of door opening; thresholds are the Grid-EYE v2 detector's
+    levels (lower = more sensitive): presence opens the door, occupied (the safety level that
+    blocks and reverses closing) can only be made more sensitive than its default."""
 
     def __init__(self, coordinator, entry, key, name, lo, hi, step, unit, mode, icon, uid) -> None:
         super().__init__(coordinator, entry, key, name, uid)

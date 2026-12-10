@@ -212,7 +212,7 @@ def _status_settings(**kw):
     st = _status()
     st[1]["settings"] = {"auto_open": True, "auto_close": True, "obstruction_detection": True, "hold_s": 15,
                          "open_percent": 45.2, "open_counts": -6136, "presence_threshold": 1.0,
-                         "occupied_threshold": 0.6, "noise_c": 0.7, **kw}
+                         "occupied_threshold": 0.6, **kw}
     return st
 
 
