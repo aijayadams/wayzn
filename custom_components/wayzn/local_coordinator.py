@@ -6,9 +6,9 @@ interface the cover entity already uses with the cloud coordinator:
 ``data["state"]``, ``stale``, ``last_update_success``, ``diagnostics`` and
 ``async_send_command()``.
 
-Two devices serve that API: the wayzn-brain ESP32 on Wayzn's board (Phase A), and our own control board
-(Phase B), which adds ``"device": "control-board"`` and lists what it can do in ``features``. Anything only
-one of them has must depend on what the door reports, so a Phase A door keeps working exactly as it is.
+Two devices serve that API: the wayzn-brain ESP32 on Wayzn's board (the ESP32 Add-on), and our own control board
+(the Board swap), which adds ``"device": "control-board"`` and lists what it can do in ``features``. Anything only
+one of them has must depend on what the door reports, so an ESP32 Add-on door keeps working exactly as it is.
 
 Principles (AGENTS.md): never show a stale state (unknown instead); commands are
 always sent whatever the believed state; open is retried; a command that doesn't

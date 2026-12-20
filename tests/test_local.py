@@ -243,12 +243,12 @@ def test_settings_unknown_when_stale(hass, run):
     assert c.settings == {}
 
 
-# --- the control board (Phase B) ---
+# --- the control board (Board swap) ---
 
 BOARD = {"device": "control-board", "features": ["stow"], "engaged": True}
 
 
-def test_phase_a_door_has_nothing_new(hass, run):
+def test_esp32_add_on_door_has_nothing_new(hass, run):
     c = _coord(hass, {"/api/status": [_status("closed")]})
     run(c.async_refresh())
     assert not c.is_control_board and not c.has_feature("stow") and not c.disengaged
