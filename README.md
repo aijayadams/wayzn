@@ -96,7 +96,7 @@ creating the entry.
 | Presence | binary sensor (motion) | The door's thermal sensor sees a dog that wants out (what triggers auto open) |
 | Obstruction | binary sensor (occupancy) | The doorway isn't clear: the door won't close, and a closing door reverses |
 | Fault | binary sensor (problem) | On while the door has a latched fault (`reason` attribute); it then holds itself open and refuses closes. Unknown when the door isn't reporting |
-| Arm engaged | binary sensor | Control board only. Off while the arm is swung up off the panel: the door is then moved by hand, its state is unknown, and it refuses commands and ignores dogs |
+| Arm engaged | binary sensor | Control board only. Off from when the arm is swung up off the panel until it is back down and the door's button is pressed: the door is then moved by hand, its state is unknown, and it refuses commands and ignores dogs |
 | Clear fault | button | Clears a fault the door latched (it holds itself open until then) |
 | Recalibrate | button (config) | The door runs its calibration (auto_zero) now: ~90 s, the door moves. Refused unless the door is still, the doorway clear and no fault latched |
 | Relearn doorway background | button (config) | The Grid-EYE takes the next 2 s as the empty doorway (press with the doorway clear). The door also does this by itself when the whole view has drifted warm while reading occupied |

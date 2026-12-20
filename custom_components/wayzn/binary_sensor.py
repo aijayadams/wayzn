@@ -206,7 +206,7 @@ class LocalFaultSensor(CoordinatorEntity, BinarySensorEntity):
 
 class LocalArmSensor(CoordinatorEntity, BinarySensorEntity):
     """On while the door's arm is on the panel. Off: it was swung up and is stowed, so the door is moved by hand
-    and the controller ignores commands and dogs until the arm is down again (control board only)."""
+    and the controller ignores commands and dogs until the arm is down again and the button is pressed (control board only)."""
 
     _attr_has_entity_name = True
     _attr_name = "Arm engaged"
