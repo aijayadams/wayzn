@@ -42,6 +42,20 @@ async def async_setup_entry(
                                  "mdi:shield-alert-outline"),
             LocalFaultSensor(coordinator, entry),
         ])
+
+        # Only on a door that can tell (the control board), whenever it first says so: the door may be offline
+        # when Home Assistant starts, or be fitted with the new board later.
+        added = False
+
+        @callback
+        def _add_arm() -> None:
+            nonlocal added
+            if not added and coordinator.has_feature("stow"):
+                added = True
+                async_add_entities([LocalArmSensor(coordinator, entry)])
+
+        _add_arm()
+        entry.async_on_unload(coordinator.async_add_listener(_add_arm))
         return
     entities: list = [WayznFlagSensor(coordinator, entry, *flag) for flag in _FLAGS]
     entities.append(WayznScheduleWindowSensor(coordinator, entry))
@@ -188,3 +202,29 @@ class LocalFaultSensor(CoordinatorEntity, BinarySensorEntity):
     def extra_state_attributes(self) -> Dict[str, Any]:
         b = self._brain() or {}
         return {"reason": b.get("fault"), "door": b.get("detail")}
+
+
+class LocalArmSensor(CoordinatorEntity, BinarySensorEntity):
+    """On while the door's arm is on the panel. Off: it was swung up and is stowed, so the door is moved by hand
+    and the controller ignores commands and dogs until the arm is down again (control board only)."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Arm engaged"
+    _attr_icon = "mdi:arm-flex-outline"
+
+    def __init__(self, coordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        device_id = entry.data[CONF_DEVICE_ID]
+        self._attr_unique_id = f"{device_id}_arm_engaged"
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, device_id)},
+            "name": entry.data[CONF_DEVICE_LABEL],
+            "manufacturer": "Wayzn",
+            "model": "Smart Pet Door",
+        }
+
+    @property
+    def is_on(self) -> Optional[bool]:
+        if self.coordinator.stale:
+            return None
+        return ((self.coordinator.data or {}).get("brain") or {}).get("engaged")

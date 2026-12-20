@@ -243,6 +243,56 @@ def test_settings_unknown_when_stale(hass, run):
     assert c.settings == {}
 
 
+# --- the control board (Phase B) ---
+
+BOARD = {"device": "control-board", "features": ["stow"], "engaged": True}
+
+
+def test_phase_a_door_has_nothing_new(hass, run):
+    c = _coord(hass, {"/api/status": [_status("closed")]})
+    run(c.async_refresh())
+    assert not c.is_control_board and not c.has_feature("stow") and not c.disengaged
+
+
+def test_control_board_is_recognised(hass, run):
+    c = _coord(hass, {"/api/status": [_status("open", **BOARD), aiohttp.ClientConnectionError("x")]})
+    run(c.async_refresh())
+    assert c.is_control_board and c.has_feature("stow") and c.data["state"] == "open"
+    run(c.async_refresh())  # offline: still the same device, but its state is unknown
+    assert c.is_control_board and c.stale
+
+
+def test_arm_up_is_unknown_but_not_stale_and_raises_no_alert(hass, run, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(lc.time, "time", lambda: now[0])
+    up = _status("unknown", detail="stowed", position="unknown", settings={"hold_s": 15}, **{**BOARD, "engaged": False})
+    c = _coord(hass, {"/api/status": [up] * 2})
+    run(c.async_refresh())
+    now[0] += 500
+    run(c.async_refresh())
+    run(hass.run_tasks())
+    assert c.data["state"] == "unknown" and not c.stale and c.disengaged
+    assert c.settings == {"hold_s": 15} and not hass.service_calls
+
+
+def test_arm_up_with_an_old_status_is_stale(hass, run):
+    c = _coord(hass, {"/api/status": [_status("unknown", age=20000, **{**BOARD, "engaged": False})]})
+    run(c.async_refresh())
+    assert c.stale
+
+
+def test_close_that_reopened_and_will_retry_is_not_a_failure_yet(hass, run):
+    st = _status("open", close_pending=True)
+    c = _coord(hass, {"/api/status": [st, st, st]})
+    run(c.async_refresh())
+    c._command_seq = 1
+    run(c._verify(1, "closed", lc.COMMAND_VERIFY_DELAYS[-1], True))
+    assert not c._command_anomaly_active
+    assert [h.delay for h in hass.loop.later] == list(lc.PENDING_CLOSE_VERIFY_DELAYS)
+    run(c._verify(1, "closed", lc.PENDING_CLOSE_VERIFY_DELAYS[-1], True))  # but it has to end somewhere
+    assert c._command_anomaly_active
+
+
 @pytest.mark.skipif(not os.environ.get("WAYZN_BRAIN_HOST"), reason="set WAYZN_BRAIN_HOST/TOKEN for the live test")
 def test_live_status_only(hass, run):
     async def go():

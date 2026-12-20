@@ -1,10 +1,14 @@
-"""Local mode: talk to the wayzn-brain ESP32 on the door over the LAN.
+"""Local mode: talk to the door's own controller over the LAN.
 
 The Wayzn cloud is gone; the door now runs the wayzn-brain firmware (aijayadams/wayzn-afterlife,
 docs/API.md). This coordinator speaks its small HTTP API and offers the same
 interface the cover entity already uses with the cloud coordinator:
 ``data["state"]``, ``stale``, ``last_update_success``, ``diagnostics`` and
 ``async_send_command()``.
+
+Two devices serve that API: the wayzn-brain ESP32 on Wayzn's board (Phase A), and our own control board
+(Phase B), which adds ``"device": "control-board"`` and lists what it can do in ``features``. Anything only
+one of them has must depend on what the door reports, so a Phase A door keeps working exactly as it is.
 
 Principles (AGENTS.md): never show a stale state (unknown instead); commands are
 always sent whatever the believed state; open is retried; a command that doesn't
@@ -40,6 +44,7 @@ COMMAND_VERIFY_DELAYS = (5, 15, 30)
 # A close the door accepted while the doorway was occupied runs once it clears (the door gives up
 # after 5 min), so check over a longer window before calling it failed.
 PENDING_CLOSE_VERIFY_DELAYS = (30, 120, 320)
+DEVICE_CONTROL_BOARD = "control-board"
 NOTIFY_COMMAND_ID = "wayzn_command_failed"
 NOTIFY_FAULT_ID = "wayzn_fault"
 NOTIFY_POSITION_ID = "wayzn_position_unknown"
@@ -112,7 +117,12 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
         self._raw = body
         state = body.get("state", "unknown")
         age = body.get("status_age_ms")
-        if state == "unknown" or (isinstance(age, (int, float)) and age > STALE_STATUS_MS):
+        old = isinstance(age, (int, float)) and age > STALE_STATUS_MS
+        if body.get("engaged") is False and not old:
+            # The arm is swung up, on purpose: the door is reporting fine, but it can't know where the panel is.
+            self._exit_stale()
+            state = "unknown"
+        elif state == "unknown" or (isinstance(age, (int, float)) and age > STALE_STATUS_MS):
             self._enter_stale(f"door reports {state} (detail {body.get('detail')}, status age {age} ms)")
             state = "unknown"
         else:
@@ -122,6 +132,24 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
         active = moving or time.monotonic() < self._active_until
         self.update_interval = POLL_ACTIVE if active else POLL_IDLE
         return {"state": state, "brain": body}
+
+    # ------------------------------------------------------------------ which device
+    @property
+    def brain(self) -> Dict[str, Any]:
+        """The door's last good status, for what doesn't go out of date (which board, what it can do)."""
+        return self._raw
+
+    @property
+    def is_control_board(self) -> bool:
+        return self._raw.get("device") == DEVICE_CONTROL_BOARD
+
+    def has_feature(self, name: str) -> bool:
+        return name in (self._raw.get("features") or [])
+
+    @property
+    def disengaged(self) -> bool:
+        """The arm is swung up off the panel (control board only)."""
+        return self._raw.get("engaged") is False
 
     # ------------------------------------------------------------------ staleness
     @property
@@ -176,8 +204,11 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
             self._dismiss(NOTIFY_FAULT_ID)
         self._fault = fault or None
         self._sustained(
-            NOTIFY_POSITION_ID, b.get("position") not in (None, "known"),
+            NOTIFY_POSITION_ID, b.get("position") not in (None, "known") and b.get("engaged") is not False,
             "Dog door doesn't know its position",
+            "The dog door doesn't know where it is and hasn't found out by itself. Check that nothing is in "
+            "its way, then open it: that finds the open end again."
+            if b.get("device") == DEVICE_CONTROL_BOARD else
             "The dog door has lost its position (motor controller restarted?). It still opens for a dog, "
             "but won't close until it is calibrated (console `cal`).",
         )
@@ -355,8 +386,14 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
             return
         if not final:
             return
-        self._consecutive_command_failures += 1
         brain = (self.data or {}).get("brain") or {}
+        if target == "closed" and brain.get("close_pending") and delay < PENDING_CLOSE_VERIFY_DELAYS[-1]:
+            # The close met a dog and reopened; the door will try again by itself. Not a failure yet.
+            self._schedule_verification("close", seq, PENDING_CLOSE_VERIFY_DELAYS)
+            return
+        if brain.get("engaged") is False:
+            return  # the arm was swung up meanwhile: shown as such, not as a failed command
+        self._consecutive_command_failures += 1
         _LOGGER.error(
             "DOG DOOR COMMAND FAILED: not %s %ds after the command (state=%s, detail=%s, fault=%s)",
             target, delay, state, brain.get("detail"), brain.get("fault"),
@@ -414,6 +451,8 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
             "door_grideye_ok": b.get("grideye_ok"),
             "door_status_age_ms": b.get("status_age_ms"),
             "door_uptime_s": b.get("uptime_s"),
+            "door_device": b.get("device"),
+            "door_engaged": b.get("engaged"),
         }
 
     def start_streaming(self) -> None:  # interface parity with the cloud coordinator

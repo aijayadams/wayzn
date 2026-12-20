@@ -61,6 +61,13 @@ class LocalSettingNumber(LocalSettingEntity, NumberEntity):
         self._attr_icon = icon
 
     @property
+    def native_max_value(self) -> float:
+        # Phase A stops short of the open end; the control board can open all the way (its measured travel).
+        if self._key == "open_inches" and self.coordinator.is_control_board:
+            return max(self._attr_native_max_value, self.coordinator.brain.get("travel_inches") or 0)
+        return self._attr_native_max_value
+
+    @property
     def native_value(self) -> Optional[float]:
         return self.setting
 

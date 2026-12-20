@@ -68,6 +68,9 @@ ESP32 controller running the wayzn-brain firmware from
 integration uses the controller's HTTP API on your LAN instead of the Wayzn
 cloud, so it keeps working after the shutdown.
 
+It also works with that project's own replacement control board. The integration recognises which of the two
+the door has from what the door reports, and shows what only the control board can do when it is there.
+
 Setup: Settings → Integrations → Add Integration → **Wayzn** →
 **Local (wayzn-brain on the door)**, then enter:
 - **Host or IP**: the controller's address on your network
@@ -84,7 +87,7 @@ creating the entry.
 | Auto close | switch (config) | After a sensor-triggered open, close once the doorway has been clear for the hold time (only while Auto open is on) |
 | Obstruction detection | switch (config) | The thermal sensor blocks and reverses closing when the doorway isn't clear. Off leaves only the door motor's current limit |
 | Hold open time | number (config), 3-600 s | How long the doorway must be clear before an auto-close |
-| Open position | number (config), 2.7-16.8 in | How far the door opens, in inches |
+| Open position | number (config), 2.7-16.8 in | How far the door opens, in inches. With the control board, up to the door's full travel |
 | Presence threshold | number (config), 0.3-10 | Thermal score that means "a dog wants out" (lower = more sensitive) |
 | Last move effort | sensor (diagnostic), % | The motor current as a % of the door controller's own current limit (which follows the door's learned effort profile), the highest of the last move. Over 100 % is the controller's own obstruction reversal. The current and limit behind it are attributes (mA) |
 | Last move current | sensor (diagnostic), A | Peak motor current of the last move (a normal close ends ~0.40 A; the controller's obstruction limit is ~0.67 A) |
@@ -93,6 +96,7 @@ creating the entry.
 | Presence | binary sensor (motion) | The door's thermal sensor sees a dog that wants out (what triggers auto open) |
 | Obstruction | binary sensor (occupancy) | The doorway isn't clear: the door won't close, and a closing door reverses |
 | Fault | binary sensor (problem) | On while the door has a latched fault (`reason` attribute); it then holds itself open and refuses closes. Unknown when the door isn't reporting |
+| Arm engaged | binary sensor | Control board only. Off while the arm is swung up off the panel: the door is then moved by hand, its state is unknown, and it refuses commands and ignores dogs |
 | Clear fault | button | Clears a fault the door latched (it holds itself open until then) |
 | Recalibrate | button (config) | The door runs its calibration (auto_zero) now: ~90 s, the door moves. Refused unless the door is still, the doorway clear and no fault latched |
 | Relearn doorway background | button (config) | The Grid-EYE takes the next 2 s as the empty doorway (press with the doorway clear). The door also does this by itself when the whole view has drifted warm while reading occupied |
