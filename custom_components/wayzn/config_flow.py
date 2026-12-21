@@ -512,7 +512,46 @@ class WayznOptionsFlow(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         if self.config_entry.data.get(CONF_MODE) != MODE_LOCAL:
             return self.async_abort(reason="not_local")
-        return self.async_show_menu(step_id="init", menu_options=["show_key", "set_key"])
+        return self.async_show_menu(step_id="init", menu_options=["show_key", "set_key", "matter"])
+
+    async def async_step_matter(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> ConfigFlowResult:
+        """The door's own Matter pairing code (Board swap), and a way to open pairing for 15 minutes."""
+        entry = self.config_entry
+        host, token = entry.data[CONF_HOST], entry.data.get(CONF_TOKEN, "")
+        errors: Dict[str, str] = {}
+        try:
+            if user_input is not None:
+                if not user_input.get("open_pairing"):
+                    return self.async_create_entry(data=dict(entry.options))
+                status, body = await _door_request(self.hass, "POST", host, "/api/matter/open", token)
+                if status != 200 or not body.get("ok"):
+                    errors["base"] = "matter_not_ready"
+            status, body = await _door_request(self.hass, "GET", host, "/api/matter", token)
+        except Exception:  # noqa: BLE001 - the door can't be reached
+            return self.async_abort(reason="cannot_connect")
+        if status == 404:
+            return self.async_abort(reason="no_matter")
+        if status == 401:
+            return self.async_abort(reason="invalid_token")
+        ready = status == 200 and body.get("ok")
+        if not ready:
+            errors["base"] = "matter_not_ready"
+        manual = str(body.get("manual", "")) if ready else ""
+        if len(manual) == 11:
+            manual = f"{manual[:4]}-{manual[4:7]}-{manual[7:]}"
+        return self.async_show_form(
+            step_id="matter",
+            data_schema=vol.Schema({vol.Optional("open_pairing", default=False): bool}),
+            errors=errors,
+            description_placeholders={
+                "manual": manual or "-",
+                "qr": str(body.get("qr", "-")) if ready else "-",
+                "window": "open" if body.get("window_open") else "closed",
+                "fabrics": str(body.get("fabrics", "?")),
+            },
+        )
 
     async def async_step_show_key(
         self, user_input: Optional[Dict[str, Any]] = None

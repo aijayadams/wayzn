@@ -100,6 +100,11 @@ password for its over-the-air firmware updates. To see it: Settings → Devices 
 **Configure** → **Show the door key**. The same menu has **Change the door key**, to type in a new one.
 Keep the key private: anyone who has it can open the door.
 
+**Matter (Board swap).** The same menu has **Show the Matter pairing code**: the door's own 11-digit code, made by
+its Thread radio (no longer Matter's public test code), whether pairing is open, and how many controllers it is
+paired with. Tick **Open pairing for 15 minutes** and submit to let another Matter controller (Apple Home, Google
+Home) add the door. An ESP32 Add-on has no Matter radio, so this says so.
+
 **If the door stops accepting the key** (after a factory reset, or when something else claimed the door),
 its entities go unavailable rather than show an old state, and Home Assistant asks you to reconnect it
 (a repair under Settings). Submit with the token empty, after holding the door's setup button for 5

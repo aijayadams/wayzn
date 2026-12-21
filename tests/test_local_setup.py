@@ -273,7 +273,7 @@ def test_options_show_the_door_key(hass, run, caplog):
     entry = _local_entry(token=TOKEN)
     flow = _options(hass, entry)
     res = run(flow.async_step_init())
-    assert res["type"] == "menu" and res["menu_options"] == ["show_key", "set_key"]
+    assert res["type"] == "menu" and res["menu_options"] == ["show_key", "set_key", "matter"]
     res = run(flow.async_step_show_key())
     assert res["description_placeholders"]["key"] == TOKEN and TOKEN not in caplog.text
     res = run(flow.async_step_show_key({}))
@@ -288,3 +288,36 @@ def test_options_set_a_new_key_only_if_the_door_takes_it(hass, run, caplog):
     res = run(flow.async_step_set_key({"token": TOKEN}))
     assert res["type"] == "create_entry" and entry.data["token"] == TOKEN
     assert hass.session.calls[-1][2]["Authorization"] == f"Bearer {TOKEN}" and TOKEN not in caplog.text
+
+
+MATTER = (200, {"ok": True, "qr": "MT:EXAMPLE", "manual": "12345678901", "window_open": False, "fabrics": 1})
+
+
+def test_options_show_the_matter_code(hass, run):
+    entry = _local_entry(token=TOKEN)
+    flow = _options(hass, entry)
+    hass.session = FakeSession({"/api/matter": [MATTER]})
+    res = run(flow.async_step_matter())
+    ph = res["description_placeholders"]
+    assert res["type"] == "form" and ph["manual"] == "1234-567-8901" and ph["window"] == "closed" and ph["fabrics"] == "1"
+    assert hass.session.calls[-1][2] == {"Authorization": "Bearer " + TOKEN}  # behind the door key
+
+
+def test_options_open_matter_pairing(hass, run):
+    entry = _local_entry(token=TOKEN)
+    flow = _options(hass, entry)
+    opened = (200, dict(MATTER[1], window_open=True))
+    hass.session = FakeSession({"/api/matter/open": [(200, {"ok": True})], "/api/matter": [opened]})
+    res = run(flow.async_step_matter({"open_pairing": True}))
+    assert res["type"] == "form" and res["description_placeholders"]["window"] == "open" and not res["errors"]
+    assert ("POST", "/api/matter/open") in _paths(hass)
+    hass.session = FakeSession({})
+    assert run(flow.async_step_matter({"open_pairing": False}))["type"] == "create_entry"
+
+
+def test_options_matter_on_a_door_without_it(hass, run):
+    flow = _options(hass, _local_entry(token=TOKEN))
+    hass.session = FakeSession({"/api/matter": [(404, {"ok": False, "reason": "not found"})]})
+    assert run(flow.async_step_matter())["reason"] == "no_matter"
+    hass.session = FakeSession({"/api/matter": [(503, {"ok": False, "reason": "not yet"})]})
+    assert run(flow.async_step_matter())["errors"] == {"base": "matter_not_ready"}
