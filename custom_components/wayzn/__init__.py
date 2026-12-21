@@ -68,6 +68,9 @@ async def async_unload_entry(hass, entry) -> bool:
 
 
 async def async_reload_entry(hass, entry) -> None:
-    """Reload config entry."""
-    await async_unload_entry(hass, entry)
-    await async_setup_entry(hass, entry)
+    """The entry changed (a new key, address or option): reload it.
+
+    Through Home Assistant, which does one reload at a time and tracks the entry's state. Unloading and setting up by
+    hand here ran into the reload a config flow asks for: the entry ended "Failed to unload" until a restart.
+    """
+    await hass.config_entries.async_reload(entry.entry_id)

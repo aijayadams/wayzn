@@ -264,6 +264,21 @@ def _options(hass, entry, script=None):
     return flow
 
 
+def test_a_changed_entry_reloads_through_home_assistant(hass, run, monkeypatch):
+    # By hand (unload + set up) it ran into the reload the reauth asks for, and the entry ended "Failed to unload".
+    import custom_components.wayzn as integration
+
+    async def by_hand(*_):
+        raise AssertionError("reloaded by hand")
+
+    monkeypatch.setattr(integration, "async_unload_entry", by_hand)
+    monkeypatch.setattr(integration, "async_setup_entry", by_hand)
+    entry = _local_entry()
+    hass.config_entries = FakeEntries([entry])
+    run(integration.async_reload_entry(hass, entry))
+    assert hass.config_entries.reloaded == [entry.entry_id]
+
+
 def test_options_only_for_local_doors():
     assert cf.WayznConfigFlow.async_supports_options_flow(_local_entry())
     assert not cf.WayznConfigFlow.async_supports_options_flow(FakeEntry({"email": "x"}))
