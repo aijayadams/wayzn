@@ -183,6 +183,27 @@ def test_found_door_by_its_address_is_not_duplicated(hass, run):
     assert step(run, flow.async_step_zeroconf(_found()))["reason"] == "already_configured"
 
 
+def test_found_door_added_by_a_dns_name_for_its_address_is_not_duplicated(hass, run, monkeypatch):
+    # added by hand as a name of the home network, which the door doesn't announce: it resolves to the door's address
+    monkeypatch.setattr(cf, "_resolve", lambda h: {HOST} if h == "door.example.test" else set())
+    entry = _local_entry(host="door.example.test")
+    flow = _flow(hass, {}, entries=[entry])
+    assert step(run, flow.async_step_zeroconf(_found(hostname="wayzn-control.local.")))["reason"] == "already_configured"
+    assert entry.data["host"] == "door.example.test" and hass.session.calls == []
+
+
+def test_found_door_is_new_when_the_stored_name_resolves_elsewhere(hass, run, monkeypatch):
+    monkeypatch.setattr(cf, "_resolve", lambda h: {"192.0.2.99"})
+    flow = _flow(hass, {}, entries=[_local_entry(host="other.example.test")])
+    res = step(run, flow.async_step_zeroconf(_found(hostname="wayzn-control.local.")))
+    assert res["type"] == "form"
+
+
+def test_resolve_strips_ports_and_brackets():
+    assert cf._resolve("127.0.0.1:80") == {"127.0.0.1"} and cf._resolve("[::1]:80") == {"::1"}
+    assert cf._resolve("no-such-host.invalid") == set()
+
+
 # --- reauth: the door stops accepting our token ---------------------------------------------------
 
 def test_not_claimed_after_a_factory_reset_starts_a_reauth_that_claims_again(hass, run):

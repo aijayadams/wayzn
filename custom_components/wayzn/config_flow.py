@@ -88,6 +88,21 @@ async def _door_check(hass, host: str, token: str) -> Optional[str]:
     return None
 
 
+def _resolve(host: str) -> set:
+    """The addresses a host name (or address) resolves to; empty if it doesn't."""
+    import socket
+
+    h = host.split("://")[-1].split("/")[0]
+    if h.startswith("["):
+        h = h[1:].split("]")[0]
+    elif h.count(":") == 1:  # name:port
+        h = h.split(":")[0]
+    try:
+        return {i[4][0].split("%")[0] for i in socket.getaddrinfo(h, None)}
+    except (OSError, UnicodeError):
+        return set()
+
+
 async def _door_request(hass, method: str, host: str, path: str, token: Optional[str] = None):
     import aiohttp
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -201,12 +216,24 @@ class WayznConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             host = hostname or f"{name}.local"
         names = {name, f"{name}.local", hostname}
 
+        # Every address the door announced, to compare with what a stored host name resolves to.
+        found_ips = {str(a) for a in (getattr(discovery_info, "ip_addresses", None) or [])}
+        found_ips.add(str(getattr(discovery_info, "host", None) or ""))
+        found_ips.discard("")
+
         # Already set up, under any unique id (entries added by hand use the device id typed then)?
         for entry in self._async_current_entries(include_ignore=False):
             if entry.data.get(CONF_MODE) != MODE_LOCAL:
                 continue
             stored = entry.data.get(CONF_HOST)
-            if entry.unique_id == name or stored in names or stored == host:
+            same = entry.unique_id == name or stored in names or stored == host
+            if not same and stored and found_ips:
+                # Added by another name (a DNS name of the home network, say): the same door if that name
+                # resolves to an address the door announced. Only a lookup: no token goes anywhere.
+                same = bool(found_ips & await self.hass.async_add_executor_job(_resolve, stored))
+                if same:
+                    return self.async_abort(reason="already_configured")
+            if same:
                 if stored != host and stored not in names:
                     # The door's address changed (a name the user typed is left as it is).
                     _LOGGER.info("wayzn-brain %s moved: %s -> %s", name, stored, host)
