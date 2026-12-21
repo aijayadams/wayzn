@@ -54,6 +54,13 @@ pip install -r requirements.txt
 
 #### Installation
 
+Needs Home Assistant 2024.11 or later.
+
+With [HACS](https://hacs.xyz): **HACS → ⋮ → Custom repositories**, add `https://github.com/aijayadams/wayzn` as an
+**Integration**, then search for **Wayzn**, **Download**, and restart Home Assistant.
+
+By hand:
+
 1. Copy the `custom_components/wayzn/` directory to your Home Assistant `config/custom_components/` directory
 2. Restart Home Assistant
 3. Go to Settings → Integrations → Add Integration
