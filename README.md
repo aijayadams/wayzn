@@ -438,3 +438,7 @@ Built for smart home control for friends with paws. Use responsibly! 🏠
 ---
 
 Made with ❤️ for petdoor enthusiasts 🐱🐶
+
+## Licence
+
+[MIT](LICENSE).
