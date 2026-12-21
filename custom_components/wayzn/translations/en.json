@@ -42,12 +42,34 @@
       },
       "local": {
         "title": "Local dog door (wayzn-brain)",
-        "description": "Host and API token of the door's wayzn-brain (see docs/API.md in aijayadams/wayzn-afterlife). To replace a cloud entry and keep its entity ids, remove the cloud entry first and enter its device id.",
+        "description": "The address of the door's wayzn-brain on your network. Leave the API token empty and the door gives Home Assistant its token by itself: a new door does this at once; a door that is already set up does it for 2 minutes after you hold the door's setup button for 5 seconds (ESP32 Add-on: the BOOT button on the ESP32 board). A door with older firmware can't do this: type its API token. To replace a cloud entry and keep its entity ids, remove the cloud entry first and enter its device id.",
         "data": {
           "host": "Host or IP",
-          "token": "API token",
+          "token": "API token (leave empty to get it from the door)",
           "label": "Device name",
           "device_id": "Device id (unique id)"
+        }
+      },
+      "zeroconf_confirm": {
+        "title": "Add the dog door {name}",
+        "description": "Home Assistant found a dog door at {host}. It hasn't been set up yet, so it will give Home Assistant its token when you submit.",
+        "data": {
+          "label": "Device name"
+        }
+      },
+      "zeroconf_claimed": {
+        "title": "Add the dog door {name}",
+        "description": "Home Assistant found a dog door at {host}. It is already set up, so it needs your go-ahead first: hold the door's setup button for 5 seconds (ESP32 Add-on: the BOOT button on the ESP32 board), then submit within 2 minutes. Home Assistant then gets a new token, and the door's old token stops working. If you know the door's API token, you can type it instead.",
+        "data": {
+          "label": "Device name",
+          "token": "API token (leave empty to get it from the door)"
+        }
+      },
+      "reauth_local": {
+        "title": "Reconnect the dog door {name}",
+        "description": "The dog door at {host} no longer accepts Home Assistant's token. That happens after a factory reset, or when something else took over the door. Until it is fixed the door's entities are unavailable (the door itself still opens for a dog). Leave the token empty and submit: a door that was reset gives its token at once; otherwise hold the door's setup button for 5 seconds first (ESP32 Add-on: the BOOT button on the ESP32 board), then submit within 2 minutes. Or type the door's API token.",
+        "data": {
+          "token": "API token (leave empty to get it from the door)"
         }
       }
     },
@@ -55,12 +77,47 @@
       "auth_failed": "Authentication failed. Check your email, password, and API key.",
       "invalid_qr": "Invalid QR code format. Expected: QR-Code:base64key:knum:device_id:label",
       "device_not_found": "Device not found. Make sure the device is registered with your Wayzn account.",
-      "cannot_connect": "Cannot reach the door. Check the host, and that it is on and on the network."
+      "cannot_connect": "Cannot reach the door. Check the host, and that it is on and on the network.",
+      "invalid_token": "The door didn't accept that API token. Check it, or leave it empty to get the token from the door.",
+      "claim_refused": "The door is already set up, so it didn't give out its token. Hold the door's setup button for 5 seconds (ESP32 Add-on: the BOOT button on the ESP32 board), then submit again within 2 minutes.",
+      "claim_unsupported": "This door's firmware can't hand out its token. Type the door's API token (update the door's firmware to skip this step next time)."
     },
     "abort": {
       "already_configured": "This device is already configured.",
       "reauth_successful": "Re-authentication successful.",
-      "reauth_failed": "Re-authentication failed."
+      "reauth_failed": "Re-authentication failed.",
+      "cannot_connect": "The door's network announcement had no name or address."
+    },
+    "flow_title": "{name}"
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Dog door options",
+        "description": "Choose what to do.",
+        "menu_options": {
+          "show_key": "Show the door key",
+          "set_key": "Change the door key"
+        }
+      },
+      "show_key": {
+        "title": "The door key",
+        "description": "The key of the dog door at {host}:\n\n`{key}`\n\nThe key is the door's API token and also the password for its over-the-air firmware updates. Keep it private: anyone with it can open the door. Submit to close this."
+      },
+      "set_key": {
+        "title": "Change the door key",
+        "description": "Type the dog door's key (its API token), for example after the door was claimed by something else. Home Assistant checks the door accepts it before saving.",
+        "data": {
+          "token": "Door key (API token)"
+        }
+      }
+    },
+    "error": {
+      "invalid_token": "The door didn't accept that key.",
+      "cannot_connect": "Cannot reach the door. Check that it is on and on the network."
+    },
+    "abort": {
+      "not_local": "Only a local dog door has options."
     }
   }
 }

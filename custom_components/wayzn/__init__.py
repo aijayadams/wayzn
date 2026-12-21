@@ -31,6 +31,8 @@ async def async_setup_entry(hass, entry) -> bool:
     except Exception as e:
         from homeassistant.exceptions import ConfigEntryAuthFailed
         if isinstance(e, ConfigEntryAuthFailed):
+            if entry.data.get(CONF_MODE) == MODE_LOCAL:
+                raise  # HA starts the reauth (claim the door again, or type its token)
             return False
         raise
 

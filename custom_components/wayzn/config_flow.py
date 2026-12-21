@@ -1,11 +1,12 @@
 """Config flow for Wayzn integration."""
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
+from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 
 from .const import (
@@ -28,10 +29,79 @@ from .const import (
     ERROR_AUTH_FAILED,
     ERROR_CANNOT_CONNECT,
     ERROR_DEVICE_NOT_FOUND,
+    ERROR_CLAIM_REFUSED,
+    ERROR_CLAIM_UNSUPPORTED,
     ERROR_INVALID_QR,
+    ERROR_INVALID_TOKEN,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+# ----------------------------------------------------------------------
+# Local mode: talking to the door (setup, reauth, options)
+# ----------------------------------------------------------------------
+
+
+async def _door_token(hass, host: str, typed: str) -> Tuple[Optional[str], Optional[str]]:
+    """A token the door accepts, typed in or claimed: (token, None), or (None, error key)."""
+    token = (typed or "").strip()
+    if not token:
+        token, error = await _door_claim(hass, host)
+        if error:
+            return None, error
+    error = await _door_check(hass, host, token)
+    return (None, error) if error else (token, None)
+
+
+async def _door_claim(hass, host: str) -> Tuple[Optional[str], Optional[str]]:
+    """POST /api/claim (no token): the door answers with its token while it is unclaimed or for
+    2 minutes after its setup button was held 5 s. Older firmware has no such route."""
+    try:
+        status, body = await _door_request(hass, "POST", host, "/api/claim")
+    except Exception as e:  # unreachable, DNS, timeout
+        _LOGGER.error("wayzn-brain not reachable at %s: %s", host, e)
+        return None, ERROR_CANNOT_CONNECT
+    token = body.get("token") if isinstance(body, dict) else None
+    if status == 200 and body.get("ok") and isinstance(token, str) and token:
+        _LOGGER.info("wayzn-brain at %s claimed: Home Assistant has its token", host)
+        return token, None
+    if status == 403:
+        _LOGGER.info("wayzn-brain at %s is already claimed: %s", host, body.get("reason"))
+        return None, ERROR_CLAIM_REFUSED
+    _LOGGER.info("wayzn-brain at %s can't be claimed (HTTP %s): older firmware, the token must be typed in",
+                 host, status)
+    return None, ERROR_CLAIM_UNSUPPORTED
+
+
+async def _door_check(hass, host: str, token: str) -> Optional[str]:
+    """GET /api/status with the token: None when the door answers with its state."""
+    try:
+        status, body = await _door_request(hass, "GET", host, "/api/status", token)
+    except Exception as e:  # unreachable, DNS, timeout
+        _LOGGER.error("wayzn-brain not reachable at %s: %s", host, e)
+        return ERROR_CANNOT_CONNECT
+    if status == 401:
+        return ERROR_INVALID_TOKEN
+    if status != 200 or not isinstance(body, dict) or "state" not in body:
+        return ERROR_CANNOT_CONNECT
+    return None
+
+
+async def _door_request(hass, method: str, host: str, path: str, token: Optional[str] = None):
+    import aiohttp
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    session = async_get_clientsession(hass)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    async with session.request(
+        method, f"http://{host}{path}", headers=headers, timeout=aiohttp.ClientTimeout(total=5),
+    ) as resp:
+        try:
+            body = await resp.json(content_type=None)
+        except Exception:  # not JSON (an older or foreign web server)
+            body = {}
+        return resp.status, body if isinstance(body, dict) else {}
 
 
 class WayznConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -39,11 +109,23 @@ class WayznConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry) -> "WayznOptionsFlow":
+        return WayznOptionsFlow()
+
+    @classmethod
+    @callback
+    def async_supports_options_flow(cls, config_entry) -> bool:
+        """Only a local door has options (its key)."""
+        return config_entry.data.get(CONF_MODE) == MODE_LOCAL
+
     def __init__(self):
         """Initialize the config flow."""
         self._credentials: Dict[str, str] = {}
         self._device_info: Dict[str, Any] = {}
         self._reauth_entry = None
+        self._discovered: Dict[str, Any] = {}
 
     async def async_step_user(
         self, user_input: Optional[Dict[str, Any]] = None
@@ -54,59 +136,126 @@ class WayznConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_local(
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> ConfigFlowResult:
-        """Local mode: the door's own wayzn-brain HTTP API on the LAN."""
+        """Local mode: the door's own wayzn-brain HTTP API on the LAN.
+
+        Leave the token empty and the door hands Home Assistant its token (POST /api/claim). An older
+        door has no claim: its token is typed in, as before.
+        """
         errors: Dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
-            token = user_input[CONF_TOKEN].strip()
             device_id = user_input[CONF_DEVICE_ID].strip()
-            try:
-                import aiohttp
-                from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
-                session = async_get_clientsession(self.hass)
-                async with session.get(
-                    f"http://{host}/api/status",
-                    headers={"Authorization": f"Bearer {token}"},
-                    timeout=aiohttp.ClientTimeout(total=5),
-                ) as resp:
-                    if resp.status == 401:
-                        errors["base"] = ERROR_AUTH_FAILED
-                    elif resp.status != 200:
-                        errors["base"] = ERROR_CANNOT_CONNECT
-                    else:
-                        body = await resp.json(content_type=None)
-                        if "state" not in body:
-                            errors["base"] = ERROR_CANNOT_CONNECT
-            except Exception as e:  # unreachable, DNS, timeout
-                _LOGGER.error("wayzn-brain not reachable at %s: %s", host, e)
-                errors["base"] = ERROR_CANNOT_CONNECT
-            if not errors:
-                await self.async_set_unique_id(device_id)
-                self._abort_if_unique_id_configured()
+            # Before any claim: a claim replaces the door's token, so never claim for an entry we'd then abort.
+            await self.async_set_unique_id(device_id)
+            self._abort_if_unique_id_configured()
+            token, error = await _door_token(self.hass, host, user_input.get(CONF_TOKEN, ""))
+            if error:
+                errors["base"] = error
+            else:
                 label = user_input[CONF_DEVICE_LABEL].strip()
-                return self.async_create_entry(
-                    title=label,
-                    data={
-                        CONF_MODE: MODE_LOCAL,
-                        CONF_HOST: host,
-                        CONF_TOKEN: token,
-                        CONF_DEVICE_ID: device_id,
-                        CONF_DEVICE_LABEL: label,
-                    },
-                )
+                return self._create_local_entry(host, token, device_id, label)
+        last = user_input or {}
         return self.async_show_form(
             step_id="local",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_HOST, default=DEFAULT_LOCAL_HOST): cv.string,
-                    vol.Required(CONF_TOKEN): cv.string,
-                    vol.Required(CONF_DEVICE_LABEL, default=DEFAULT_LOCAL_LABEL): cv.string,
-                    vol.Required(CONF_DEVICE_ID, default="wayzn-brain"): cv.string,
+                    vol.Required(CONF_HOST, default=last.get(CONF_HOST, DEFAULT_LOCAL_HOST)): cv.string,
+                    vol.Optional(CONF_TOKEN, default=last.get(CONF_TOKEN, "")): cv.string,
+                    vol.Required(CONF_DEVICE_LABEL, default=last.get(CONF_DEVICE_LABEL, DEFAULT_LOCAL_LABEL)): cv.string,
+                    vol.Required(CONF_DEVICE_ID, default=last.get(CONF_DEVICE_ID, "wayzn-brain")): cv.string,
                 }
             ),
             errors=errors,
         )
+
+    def _create_local_entry(self, host: str, token: str, device_id: str, label: str) -> ConfigFlowResult:
+        return self.async_create_entry(
+            title=label,
+            data={
+                CONF_MODE: MODE_LOCAL,
+                CONF_HOST: host,
+                CONF_TOKEN: token,
+                CONF_DEVICE_ID: device_id,
+                CONF_DEVICE_LABEL: label,
+            },
+        )
+
+    # ------------------------------------------------------------------
+    # Local mode: found on the network (zeroconf _wayzn._tcp, newer firmware)
+    # ------------------------------------------------------------------
+
+    async def async_step_zeroconf(self, discovery_info) -> ConfigFlowResult:
+        """A door announced itself: TXT model=addon|boardswap, claimed=0|1; the host name is the door's."""
+        props = {
+            (k.decode() if isinstance(k, bytes) else str(k)): (v.decode() if isinstance(v, bytes) else v)
+            for k, v in (getattr(discovery_info, "properties", None) or {}).items()
+        }
+        hostname = (getattr(discovery_info, "hostname", None) or "").rstrip(".")
+        name = hostname[: -len(".local")] if hostname.endswith(".local") else hostname
+        if not name:
+            name = (getattr(discovery_info, "name", None) or "").split(".")[0]
+        if not name:
+            return self.async_abort(reason="cannot_connect")
+        host = str(getattr(discovery_info, "host", None) or "") or hostname
+        if ":" in host:  # IPv6: a URL needs brackets; the .local name is simpler and works
+            host = hostname or f"{name}.local"
+        names = {name, f"{name}.local", hostname}
+
+        # Already set up, under any unique id (entries added by hand use the device id typed then)?
+        for entry in self._async_current_entries(include_ignore=False):
+            if entry.data.get(CONF_MODE) != MODE_LOCAL:
+                continue
+            stored = entry.data.get(CONF_HOST)
+            if entry.unique_id == name or stored in names or stored == host:
+                if stored != host and stored not in names:
+                    # The door's address changed (a name the user typed is left as it is).
+                    _LOGGER.info("wayzn-brain %s moved: %s -> %s", name, stored, host)
+                    self.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_HOST: host})
+                    self.hass.async_create_task(self.hass.config_entries.async_reload(entry.entry_id))
+                return self.async_abort(reason="already_configured")
+
+        await self.async_set_unique_id(name)
+        self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+        self._discovered = {
+            CONF_HOST: host,
+            "name": name,
+            "claimed": str(props.get("claimed", "")) == "1",
+            "model": props.get("model", ""),
+        }
+        self.context["title_placeholders"] = {"name": name}
+        return await self.async_step_zeroconf_confirm()
+
+    async def async_step_zeroconf_confirm(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> ConfigFlowResult:
+        """Confirm adding the discovered door; claim it (with the button hint if it's already claimed)."""
+        d = self._discovered
+        errors: Dict[str, str] = {}
+        if user_input is not None:
+            token, error = await _door_token(self.hass, d[CONF_HOST], user_input.get(CONF_TOKEN, ""))
+            if error:
+                errors["base"] = error
+                if error == ERROR_CLAIM_REFUSED:
+                    d["claimed"] = True
+            else:
+                label = (user_input.get(CONF_DEVICE_LABEL) or DEFAULT_LOCAL_LABEL).strip()
+                return self._create_local_entry(d[CONF_HOST], token, d["name"], label)
+        last = user_input or {}
+        fields = {vol.Required(CONF_DEVICE_LABEL, default=last.get(CONF_DEVICE_LABEL, DEFAULT_LOCAL_LABEL)): cv.string}
+        if d["claimed"]:
+            fields[vol.Optional(CONF_TOKEN, default=last.get(CONF_TOKEN, ""))] = cv.string
+        return self.async_show_form(
+            step_id="zeroconf_claimed" if d["claimed"] else "zeroconf_confirm",
+            data_schema=vol.Schema(fields),
+            errors=errors,
+            description_placeholders={"name": d["name"], "host": d[CONF_HOST]},
+        )
+
+    async def async_step_zeroconf_claimed(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> ConfigFlowResult:
+        """The same confirm, for a door that is already claimed (hold its setup button first)."""
+        return await self.async_step_zeroconf_confirm(user_input)
 
     async def async_step_cloud(
         self, user_input: Optional[Dict[str, Any]] = None
@@ -240,7 +389,31 @@ class WayznConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._reauth_entry = self.hass.config_entries.async_get_entry(
             self.context["entry_id"]
         )
+        if self._reauth_entry.data.get(CONF_MODE) == MODE_LOCAL:
+            return await self.async_step_reauth_local()
         return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_local(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> ConfigFlowResult:
+        """The door no longer accepts our token (factory reset, or claimed again): claim it, or type a token."""
+        entry = self._reauth_entry
+        host = entry.data[CONF_HOST]
+        errors: Dict[str, str] = {}
+        if user_input is not None:
+            token, error = await _door_token(self.hass, host, user_input.get(CONF_TOKEN, ""))
+            if error:
+                errors["base"] = error
+            else:
+                self.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_TOKEN: token})
+                await self.hass.config_entries.async_reload(entry.entry_id)
+                return self.async_abort(reason="reauth_successful")
+        return self.async_show_form(
+            step_id="reauth_local",
+            data_schema=vol.Schema({vol.Optional(CONF_TOKEN, default=""): cv.string}),
+            errors=errors,
+            description_placeholders={"host": host, "name": entry.data.get(CONF_DEVICE_LABEL, host)},
+        )
 
     async def async_step_reauth_confirm(
         self, user_input: Optional[Dict[str, Any]] = None
@@ -298,4 +471,53 @@ class WayznConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "email": self._reauth_entry.data.get(CONF_EMAIL, "") if self._reauth_entry else "",
             },
+        )
+
+
+class WayznOptionsFlow(config_entries.OptionsFlow):
+    """Local door: show its key (the API token, also its OTA password), or type a new one.
+
+    The key is shown only in this form, never logged.
+    """
+
+    async def async_step_init(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> ConfigFlowResult:
+        if self.config_entry.data.get(CONF_MODE) != MODE_LOCAL:
+            return self.async_abort(reason="not_local")
+        return self.async_show_menu(step_id="init", menu_options=["show_key", "set_key"])
+
+    async def async_step_show_key(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(
+            step_id="show_key",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "key": self.config_entry.data.get(CONF_TOKEN, ""),
+                "host": self.config_entry.data.get(CONF_HOST, ""),
+            },
+        )
+
+    async def async_step_set_key(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> ConfigFlowResult:
+        errors: Dict[str, str] = {}
+        entry = self.config_entry
+        if user_input is not None:
+            token = (user_input.get(CONF_TOKEN) or "").strip()
+            error = await _door_check(self.hass, entry.data[CONF_HOST], token) if token else ERROR_INVALID_TOKEN
+            if error:
+                errors["base"] = error
+            else:
+                _LOGGER.info("wayzn-brain at %s: door key changed from the options", entry.data[CONF_HOST])
+                # The entry reloads (update listener) with the new key.
+                self.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_TOKEN: token})
+                return self.async_create_entry(data=dict(entry.options))
+        return self.async_show_form(
+            step_id="set_key",
+            data_schema=vol.Schema({vol.Required(CONF_TOKEN): cv.string}),
+            errors=errors,
         )

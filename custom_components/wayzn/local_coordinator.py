@@ -26,7 +26,7 @@ from typing import Any, Dict, Optional
 
 import aiohttp
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -106,8 +106,12 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
             # an open must still be attempted) but report an honest unknown.
             return {"state": "unknown"}
         if status == 401:
-            self._enter_stale("API token rejected")
-            raise UpdateFailed("wayzn-brain rejected the API token")
+            # "not claimed" (factory reset) or "unauthorized" (claimed again since, or a wrong token).
+            # Never a remembered state: HA marks the entities unavailable and starts a reauth, which
+            # claims the door again or takes a typed token.
+            reason = body.get("reason") or "unauthorized"
+            self._enter_stale(f"API token rejected: {reason}")
+            raise ConfigEntryAuthFailed(f"wayzn-brain rejected the API token: {reason}")
         if status != 200:
             self._enter_stale(f"HTTP {status}")
             return {"state": "unknown"}

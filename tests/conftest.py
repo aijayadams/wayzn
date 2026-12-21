@@ -49,6 +49,12 @@ def _install_ha_stubs() -> None:
                 self.last_update_success = True
             except UpdateFailed:
                 self.last_update_success = False
+            except ConfigEntryAuthFailed:  # as HA does: unavailable, and a reauth for the entry
+                self.last_update_success = False
+                entry = getattr(self, "config_entry", None)
+                start = getattr(entry, "async_start_reauth", None)
+                if start:
+                    start(self.hass)
 
         async def async_request_refresh(self):
             self.refresh_requests += 1
@@ -75,6 +81,64 @@ def _install_ha_stubs() -> None:
     cover.CoverEntity = type("CoverEntity", (), {})
     config_entries = types.ModuleType("homeassistant.config_entries")
     config_entries.ConfigEntry = object
+    config_entries.ConfigFlowResult = dict
+    data_entry_flow = types.ModuleType("homeassistant.data_entry_flow")
+
+    class AbortFlow(Exception):
+        def __init__(self, reason):
+            super().__init__(reason)
+            self.reason = reason
+
+    data_entry_flow.AbortFlow = AbortFlow
+
+    class _FlowBase:
+        """The slice of HA's data entry flow the integration's flows use; results are plain dicts."""
+
+        def async_show_form(self, step_id, data_schema=None, errors=None, description_placeholders=None):
+            return {"type": "form", "step_id": step_id, "data_schema": data_schema, "errors": errors or {},
+                    "description_placeholders": description_placeholders or {}}
+
+        def async_show_menu(self, step_id, menu_options):
+            return {"type": "menu", "step_id": step_id, "menu_options": menu_options}
+
+        def async_abort(self, reason):
+            return {"type": "abort", "reason": reason}
+
+    class ConfigFlow(_FlowBase):
+        def __init_subclass__(cls, domain=None, **kw):
+            super().__init_subclass__(**kw)
+            cls.DOMAIN = domain
+
+        @property
+        def unique_id(self):
+            return self.context.get("unique_id")
+
+        def async_create_entry(self, title, data):
+            return {"type": "create_entry", "title": title, "data": data, "unique_id": self.unique_id}
+
+        async def async_set_unique_id(self, unique_id):
+            self.context["unique_id"] = unique_id
+
+        def _async_current_entries(self, include_ignore=None):
+            return list(self.hass.config_entries.entries)
+
+        def _abort_if_unique_id_configured(self, updates=None):
+            for entry in self.hass.config_entries.entries:
+                if entry.unique_id == self.unique_id:
+                    if updates and any(entry.data.get(k) != v for k, v in updates.items()):
+                        self.hass.config_entries.async_update_entry(entry, data={**entry.data, **updates})
+                    raise AbortFlow("already_configured")
+
+    class OptionsFlow(_FlowBase):
+        def async_create_entry(self, data, title=""):
+            return {"type": "create_entry", "data": data}
+
+    config_entries.ConfigFlow = ConfigFlow
+    config_entries.OptionsFlow = OptionsFlow
+    cv = types.ModuleType("homeassistant.helpers.config_validation")
+    cv.string = str
+    aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
+    aiohttp_client.async_get_clientsession = lambda hass: getattr(hass, "session", None)
     entity_platform = types.ModuleType("homeassistant.helpers.entity_platform")
     entity_platform.AddEntitiesCallback = object
     uc.CoordinatorEntity = CoordinatorEntity
@@ -82,6 +146,9 @@ def _install_ha_stubs() -> None:
         "homeassistant.components": components,
         "homeassistant.components.cover": cover,
         "homeassistant.config_entries": config_entries,
+        "homeassistant.data_entry_flow": data_entry_flow,
+        "homeassistant.helpers.config_validation": cv,
+        "homeassistant.helpers.aiohttp_client": aiohttp_client,
         "homeassistant.helpers.entity_platform": entity_platform,
     })
 

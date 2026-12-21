@@ -71,14 +71,32 @@ cloud, so it keeps working after the shutdown.
 It also works with that project's own replacement control board. The integration recognises which of the two
 the door has from what the door reports, and shows what only the control board can do when it is there.
 
-Setup: Settings → Integrations → Add Integration → **Wayzn** →
-**Local (wayzn-brain on the door)**, then enter:
-- **Host or IP**: the controller's address on your network
-- **API token**: the controller's bearer token
-- **Device name** (and a unique device id)
+Setup: first put the firmware on the door and join it to your Wi-Fi, as the
+[pairing and setup guide](https://github.com/aijayadams/wayzn-afterlife/blob/main/docs/PAIRING.md)
+explains. Then:
 
-The flow checks the controller answers `/api/status` with that token before
-creating the entry.
+- **Found automatically**: a door with current firmware announces itself on your network, so Home
+  Assistant shows it under Settings → Devices & services → **Discovered**. Press **Add** and submit. A new
+  (or factory-reset) door gives Home Assistant its key at once. If the door is already set up, hold the
+  door's setup button for 5 seconds first (ESP32 Add-on: the BOOT button on the ESP32 board, inside the
+  case; press it only while the door is running), then submit within 2 minutes.
+- **By address**: Settings → Devices & services → Add Integration → **Wayzn** →
+  **Local (wayzn-brain on the door)**, enter the door's **Host or IP**, and leave **API token** empty.
+  The door hands over its key the same way (hold the setup button first if it is already set up).
+- **Older firmware** can't hand over its key: type the door's API token (the `api_token` from its
+  `secrets.ini`) in the **API token** box, as before.
+
+Either way, the flow checks the door answers `/api/status` with that key before creating the entry.
+
+**The door key.** The key Home Assistant got from the door is the door's API token, and also the
+password for its over-the-air firmware updates. To see it: Settings → Devices & services → Wayzn →
+**Configure** → **Show the door key**. The same menu has **Change the door key**, to type in a new one.
+Keep the key private: anyone who has it can open the door.
+
+**If the door stops accepting the key** (after a factory reset, or when something else claimed the door),
+its entities go unavailable rather than show an old state, and Home Assistant asks you to reconnect it
+(a repair under Settings). Submit with the token empty, after holding the door's setup button for 5
+seconds if the door wasn't reset, or type the door's key.
 
 | Entity | Type | Shows |
 |---|---|---|

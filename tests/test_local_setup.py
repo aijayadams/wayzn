@@ -1,0 +1,269 @@
+"""Tests for setting up a local door without typing its token: the claim (POST /api/claim), zeroconf
+discovery, reauth after the door stops accepting our token, and the options that show the door key.
+
+Older firmware has no claim and answers 404: its token is typed in, as before.
+"""
+
+import types
+
+import pytest
+
+from homeassistant.data_entry_flow import AbortFlow  # conftest stub
+from test_local import FakeSession, _status  # noqa: E402
+
+from custom_components.wayzn import config_flow as cf
+from custom_components.wayzn import local_coordinator as lc
+
+HOST = "192.0.2.10"
+TOKEN = "a" * 52  # a placeholder in the door's format (52 base32 characters)
+CLAIMED = (403, {"ok": False, "reason": "claimed: hold the BOOT button 5 s to claim it again"})
+CLAIM_OK = (200, {"ok": True, "token": TOKEN})
+OLD_FIRMWARE = (404, {"ok": False, "reason": "not found"})
+
+
+class FakeEntry:
+    def __init__(self, data, unique_id=None, entry_id="e1"):
+        self.data, self.unique_id, self.entry_id = dict(data), unique_id, entry_id
+        self.options = {}
+        self.reauths = 0
+
+    def async_start_reauth(self, hass):
+        self.reauths += 1
+
+
+class FakeEntries:
+    def __init__(self, entries=()):
+        self.entries = list(entries)
+        self.reloaded = []
+
+    def async_get_entry(self, entry_id):
+        return next(e for e in self.entries if e.entry_id == entry_id)
+
+    def async_update_entry(self, entry, data):
+        entry.data = dict(data)
+
+    async def async_reload(self, entry_id):
+        self.reloaded.append(entry_id)
+
+
+def _local_entry(**kw):
+    data = {"mode": "local", "host": HOST, "token": "old", "device_id": "wayzn-brain", "label": "Dog Door"}
+    data.update(kw)
+    return FakeEntry(data, unique_id=data["device_id"])
+
+
+def _flow(hass, script, entries=(), cls=cf.WayznConfigFlow):
+    hass.session = FakeSession(script)
+    hass.config_entries = FakeEntries(entries)
+    flow = cls()
+    flow.hass = hass
+    flow.context = {}
+    return flow
+
+
+def step(run, coro):
+    """Run a flow step; an AbortFlow raised inside comes back as HA shows it: an abort."""
+    try:
+        return run(coro)
+    except AbortFlow as e:
+        return {"type": "abort", "reason": e.reason}
+
+
+def _manual(token=""):
+    return {"host": HOST, "token": token, "label": "Dog Door", "device_id": "wayzn-brain"}
+
+
+def _paths(hass):
+    return [(c[0], c[1]) for c in hass.session.calls]
+
+
+# --- adding by address -------------------------------------------------------------------------------
+
+def test_empty_token_claims_the_door_and_stores_its_token(hass, run):
+    flow = _flow(hass, {"/api/claim": [CLAIM_OK], "/api/status": [_status()]})
+    res = step(run, flow.async_step_local(_manual()))
+    assert res["type"] == "create_entry" and res["data"]["token"] == TOKEN
+    assert res["data"]["mode"] == "local" and res["data"]["host"] == HOST
+    assert _paths(hass) == [("POST", "/api/claim"), ("GET", "/api/status")]
+    assert "Authorization" not in hass.session.calls[0][2]  # the claim carries no token
+    assert hass.session.calls[1][2]["Authorization"] == f"Bearer {TOKEN}"
+
+
+def test_claimed_door_asks_for_the_button_then_the_retry_works(hass, run):
+    flow = _flow(hass, {"/api/claim": [CLAIMED, CLAIM_OK], "/api/status": [_status()]})
+    res = step(run, flow.async_step_local(_manual()))
+    assert res["type"] == "form" and res["errors"] == {"base": "claim_refused"}
+    # the owner holds the setup button 5 s and submits again
+    res = step(run, flow.async_step_local(_manual()))
+    assert res["type"] == "create_entry" and res["data"]["token"] == TOKEN
+
+
+@pytest.mark.parametrize("old", [OLD_FIRMWARE, (401, {"ok": False, "reason": "unauthorized"})])
+def test_old_firmware_needs_the_token_typed_and_that_still_works(hass, run, old):
+    flow = _flow(hass, {"/api/claim": [old], "/api/status": [_status()]})
+    res = step(run, flow.async_step_local(_manual()))
+    assert res["type"] == "form" and res["errors"] == {"base": "claim_unsupported"}
+    res = step(run, flow.async_step_local(_manual("typed-token")))
+    assert res["type"] == "create_entry" and res["data"]["token"] == "typed-token"
+    assert _paths(hass)[-1] == ("GET", "/api/status")
+
+
+def test_typed_token_is_never_replaced_by_a_claim(hass, run):
+    flow = _flow(hass, {"/api/status": [(401, {"ok": False, "reason": "unauthorized"})]})
+    res = step(run, flow.async_step_local(_manual("wrong")))
+    assert res["errors"] == {"base": "invalid_token"} and _paths(hass) == [("GET", "/api/status")]
+
+
+def test_no_claim_for_a_door_that_is_already_set_up(hass, run):
+    # A claim replaces the door's token: never claim and then abort.
+    flow = _flow(hass, {}, entries=[_local_entry()])
+    res = step(run, flow.async_step_local(_manual()))
+    assert res == {"type": "abort", "reason": "already_configured"} and hass.session.calls == []
+
+
+def test_unreachable_door(hass, run):
+    import aiohttp
+    flow = _flow(hass, {"/api/claim": [aiohttp.ClientConnectionError("down")]})
+    res = step(run, flow.async_step_local(_manual()))
+    assert res["errors"] == {"base": "cannot_connect"}
+
+
+# --- found on the network ---------------------------------------------------------------------------
+
+def _found(claimed="0", host=HOST, hostname="wayzn-esp.local."):
+    return types.SimpleNamespace(
+        host=host, hostname=hostname, port=80, type="_wayzn._tcp.local.",
+        name="wayzn-esp._wayzn._tcp.local.", properties={"model": "addon", "claimed": claimed},
+    )
+
+
+def test_new_door_is_found_confirmed_and_claimed(hass, run):
+    flow = _flow(hass, {"/api/claim": [CLAIM_OK], "/api/status": [_status()]})
+    res = step(run, flow.async_step_zeroconf(_found()))
+    assert res["type"] == "form" and res["step_id"] == "zeroconf_confirm"
+    assert flow.context["title_placeholders"] == {"name": "wayzn-esp"} and hass.session.calls == []
+    res = step(run, flow.async_step_zeroconf_confirm({"label": "Dog Door"}))
+    assert res["type"] == "create_entry" and res["unique_id"] == "wayzn-esp"
+    assert res["data"] == {"mode": "local", "host": HOST, "token": TOKEN, "device_id": "wayzn-esp", "label": "Dog Door"}
+
+
+def test_found_door_that_is_claimed_asks_for_the_button(hass, run):
+    flow = _flow(hass, {"/api/claim": [CLAIMED, CLAIM_OK], "/api/status": [_status()]})
+    res = step(run, flow.async_step_zeroconf(_found(claimed="1")))
+    assert res["step_id"] == "zeroconf_claimed"
+    res = step(run, flow.async_step_zeroconf_claimed({"label": "Dog Door", "token": ""}))
+    assert res["type"] == "form" and res["errors"] == {"base": "claim_refused"}
+    res = step(run, flow.async_step_zeroconf_claimed({"label": "Dog Door", "token": ""}))
+    assert res["type"] == "create_entry" and res["data"]["token"] == TOKEN
+
+
+def test_found_door_already_added_by_hand_updates_its_address(hass, run):
+    # Added by hand under the device id typed then, at an address the door has since left.
+    entry = _local_entry(host="192.0.2.99")
+    entry.unique_id = "wayzn-esp"
+    flow = _flow(hass, {}, entries=[entry])
+    res = step(run, flow.async_step_zeroconf(_found()))
+    assert res == {"type": "abort", "reason": "already_configured"}
+    assert entry.data["host"] == HOST and entry.data["token"] == "old"
+    run(hass.run_tasks())
+    assert hass.config_entries.reloaded == ["e1"] and hass.session.calls == []
+
+
+def test_found_door_added_by_hand_by_name_is_not_duplicated(hass, run):
+    entry = _local_entry(host="wayzn-esp.local")  # unique id "wayzn-brain", the old default
+    flow = _flow(hass, {}, entries=[entry])
+    res = step(run, flow.async_step_zeroconf(_found()))
+    assert res == {"type": "abort", "reason": "already_configured"}
+    assert entry.data["host"] == "wayzn-esp.local" and not hass.tasks  # a name the user typed is kept
+
+
+def test_found_door_by_its_address_is_not_duplicated(hass, run):
+    entry = _local_entry()  # host is the discovered IP
+    flow = _flow(hass, {}, entries=[entry])
+    assert step(run, flow.async_step_zeroconf(_found()))["reason"] == "already_configured"
+
+
+# --- reauth: the door stops accepting our token ---------------------------------------------------
+
+def test_not_claimed_after_a_factory_reset_starts_a_reauth_that_claims_again(hass, run):
+    entry = _local_entry()
+    hass.session = FakeSession({"/api/status": [(401, {"ok": False, "reason": "not claimed"})]})
+    c = lc.LocalBrainCoordinator(hass, entry)
+    run(c.async_refresh())
+    # Never a remembered state: unavailable, flagged unknown, and HA asked to reauth.
+    assert not c.last_update_success and c.stale and entry.reauths == 1
+    assert "not claimed" in c.diagnostics["stale_reason"]
+
+    flow = _flow(hass, {"/api/claim": [CLAIM_OK], "/api/status": [_status()]}, entries=[entry])
+    flow.context = {"entry_id": "e1", "source": "reauth"}
+    res = step(run, flow.async_step_reauth(entry.data))
+    assert res["type"] == "form" and res["step_id"] == "reauth_local"
+    res = step(run, flow.async_step_reauth_local({"token": ""}))
+    assert res == {"type": "abort", "reason": "reauth_successful"}
+    assert entry.data["token"] == TOKEN and hass.config_entries.reloaded == ["e1"]
+
+
+def test_reauth_on_a_door_claimed_elsewhere_asks_for_the_button_or_a_typed_token(hass, run):
+    entry = _local_entry()
+    flow = _flow(hass, {"/api/claim": [CLAIMED], "/api/status": [_status()]}, entries=[entry])
+    flow.context = {"entry_id": "e1", "source": "reauth"}
+    step(run, flow.async_step_reauth(entry.data))
+    res = step(run, flow.async_step_reauth_local({"token": ""}))
+    assert res["errors"] == {"base": "claim_refused"} and entry.data["token"] == "old"
+    res = step(run, flow.async_step_reauth_local({"token": "typed-token"}))
+    assert res["reason"] == "reauth_successful" and entry.data["token"] == "typed-token"
+
+
+def test_first_refresh_auth_failure_reaches_ha_for_local_entries(hass, run, monkeypatch):
+    # async_setup_entry must let ConfigEntryAuthFailed through for a local door so HA starts the reauth.
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+    import custom_components.wayzn as integ
+
+    class Coord:
+        def __init__(self, hass, entry):
+            pass
+
+        async def async_config_entry_first_refresh(self):
+            raise ConfigEntryAuthFailed("not claimed")
+
+    monkeypatch.setattr(lc, "LocalBrainCoordinator", Coord)
+    hass.data = {}
+    with pytest.raises(ConfigEntryAuthFailed):
+        run(integ.async_setup_entry(hass, _local_entry()))
+
+
+# --- options: show the door key (also the OTA password) --------------------------------------------
+
+def _options(hass, entry, script=None):
+    hass.session = FakeSession(script or {})
+    hass.config_entries = FakeEntries([entry])
+    flow = cf.WayznOptionsFlow()
+    flow.hass = hass
+    flow.config_entry = entry
+    return flow
+
+
+def test_options_only_for_local_doors():
+    assert cf.WayznConfigFlow.async_supports_options_flow(_local_entry())
+    assert not cf.WayznConfigFlow.async_supports_options_flow(FakeEntry({"email": "x"}))
+
+
+def test_options_show_the_door_key(hass, run, caplog):
+    entry = _local_entry(token=TOKEN)
+    flow = _options(hass, entry)
+    res = run(flow.async_step_init())
+    assert res["type"] == "menu" and res["menu_options"] == ["show_key", "set_key"]
+    res = run(flow.async_step_show_key())
+    assert res["description_placeholders"]["key"] == TOKEN and TOKEN not in caplog.text
+    res = run(flow.async_step_show_key({}))
+    assert res["type"] == "create_entry" and entry.data["token"] == TOKEN and hass.session.calls == []
+
+
+def test_options_set_a_new_key_only_if_the_door_takes_it(hass, run, caplog):
+    entry = _local_entry()
+    flow = _options(hass, entry, {"/api/status": [(401, {"ok": False, "reason": "unauthorized"}), _status()]})
+    res = run(flow.async_step_set_key({"token": "wrong"}))
+    assert res["errors"] == {"base": "invalid_token"} and entry.data["token"] == "old"
+    res = run(flow.async_step_set_key({"token": TOKEN}))
+    assert res["type"] == "create_entry" and entry.data["token"] == TOKEN
+    assert hass.session.calls[-1][2]["Authorization"] == f"Bearer {TOKEN}" and TOKEN not in caplog.text

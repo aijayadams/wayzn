@@ -35,3 +35,7 @@ ERROR_AUTH_FAILED = "auth_failed"
 ERROR_INVALID_QR = "invalid_qr"
 ERROR_DEVICE_NOT_FOUND = "device_not_found"
 ERROR_CANNOT_CONNECT = "cannot_connect"
+# Local mode: the door's claim (POST /api/claim gives Home Assistant the door's token)
+ERROR_INVALID_TOKEN = "invalid_token"
+ERROR_CLAIM_REFUSED = "claim_refused"  # already claimed: hold the door's setup button 5 s, then retry
+ERROR_CLAIM_UNSUPPORTED = "claim_unsupported"  # older firmware: the token has to be typed in
