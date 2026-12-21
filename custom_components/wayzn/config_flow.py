@@ -9,6 +9,11 @@ from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 
+try:  # Home Assistant draws a QR code in the form (newer releases); without it the code is shown as text only
+    from homeassistant.helpers.selector import QrCodeSelector
+except ImportError:  # pragma: no cover - older Home Assistant
+    QrCodeSelector = None
+
 from .const import (
     CONF_HOST,
     CONF_MODE,
@@ -541,9 +546,15 @@ class WayznOptionsFlow(config_entries.OptionsFlow):
         manual = str(body.get("manual", "")) if ready else ""
         if len(manual) == 11:
             manual = f"{manual[:4]}-{manual[4:7]}-{manual[7:]}"
+        fields: Dict[Any, Any] = {}
+        if ready and QrCodeSelector is not None and body.get("qr"):
+            fields[vol.Optional("qr_code")] = QrCodeSelector(
+                {"data": str(body["qr"]), "scale": 6, "error_correction_level": "medium"}
+            )
+        fields[vol.Optional("open_pairing", default=False)] = bool
         return self.async_show_form(
             step_id="matter",
-            data_schema=vol.Schema({vol.Optional("open_pairing", default=False): bool}),
+            data_schema=vol.Schema(fields),
             errors=errors,
             description_placeholders={
                 "manual": manual or "-",

@@ -141,6 +141,16 @@ def _install_ha_stubs() -> None:
     aiohttp_client.async_get_clientsession = lambda hass: getattr(hass, "session", None)
     entity_platform = types.ModuleType("homeassistant.helpers.entity_platform")
     entity_platform.AddEntitiesCallback = object
+    selector = types.ModuleType("homeassistant.helpers.selector")
+
+    class QrCodeSelector:
+        def __init__(self, config):
+            self.config = config
+
+        def __call__(self, data):
+            return self.config["data"]
+
+    selector.QrCodeSelector = QrCodeSelector
     uc.CoordinatorEntity = CoordinatorEntity
     sys.modules.update({
         "homeassistant.components": components,
@@ -150,6 +160,7 @@ def _install_ha_stubs() -> None:
         "homeassistant.helpers.config_validation": cv,
         "homeassistant.helpers.aiohttp_client": aiohttp_client,
         "homeassistant.helpers.entity_platform": entity_platform,
+        "homeassistant.helpers.selector": selector,
     })
 
     core.HomeAssistant = object

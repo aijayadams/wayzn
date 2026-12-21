@@ -300,6 +300,8 @@ def test_options_show_the_matter_code(hass, run):
     res = run(flow.async_step_matter())
     ph = res["description_placeholders"]
     assert res["type"] == "form" and ph["manual"] == "1234-567-8901" and ph["window"] == "closed" and ph["fabrics"] == "1"
+    qr = [v for k, v in res["data_schema"].schema.items() if str(k) == "qr_code"]
+    assert qr and qr[0].config["data"] == "MT:EXAMPLE"  # drawn as a QR code by Home Assistant
     assert hass.session.calls[-1][2] == {"Authorization": "Bearer " + TOKEN}  # behind the door key
 
 

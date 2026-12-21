@@ -114,9 +114,10 @@
       },
       "matter": {
         "title": "Matter pairing code",
-        "description": "To add this door to Apple Home, Google Home or another Matter controller, choose \"add a Matter device\", then enter this code:\n\n## {manual}\n\nPairing is **{window}** now, and the door is paired with {fabrics} controller(s). Pairing must be open: tick the box below and submit to open it for 15 minutes (holding the door's button for 5 seconds does the same).\n\nQR payload, for apps that take it as text: `{qr}`",
+        "description": "To add this door to Apple Home, Google Home or another Matter controller, choose \"add a Matter device\", then scan the QR code below or enter this code:\n\n## {manual}\n\nPairing is **{window}** now, and the door is paired with {fabrics} controller(s). Pairing must be open: tick the box below and submit to open it for 15 minutes (holding the door's button for 5 seconds does the same).\n\nQR payload, for apps that take it as text: `{qr}`",
         "data": {
-          "open_pairing": "Open pairing for 15 minutes"
+          "open_pairing": "Open pairing for 15 minutes",
+          "qr_code": "Scan with your Matter app"
         }
       }
     },
