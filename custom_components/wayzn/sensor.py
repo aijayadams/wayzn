@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfElectricCurrent, UnitOfLength
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfLength
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -24,16 +24,14 @@ async def async_setup_entry(
     """Set up Wayzn settings sensors."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
     if entry.data.get(CONF_MODE) == MODE_LOCAL:
-        # Removed: the last move's raw motor numbers, motor current in the controller's raw units, travel in counts.
+        # Removed: raw motor numbers (the last move's and the live current), and travel in encoder counts.
         registry = er.async_get(hass)
-        for old in ("last_move_effort", "last_move_current_a", "last_move_current_limit_a", "motor_current",
-                    "last_move_peak_current", "travel_counts"):
+        for old in ("last_move_effort", "last_move_current_a", "last_move_current_limit_a", "motor_current_a",
+                    "motor_current", "last_move_peak_current", "travel_counts"):
             old_id = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.data[CONF_DEVICE_ID]}_{old}")
             if old_id:
                 registry.async_remove(old_id)
         async_add_entities([
-            LocalBrainSensor(coordinator, entry, "motor_current_a", "Motor current", "mdi:current-dc",
-                             unit=UnitOfElectricCurrent.AMPERE, device_class=SensorDeviceClass.CURRENT, precision=3),
             LocalBrainSensor(coordinator, entry, "travel_inches", "Travel", "mdi:ruler",
                              unit=UnitOfLength.INCHES, device_class=SensorDeviceClass.DISTANCE, precision=2),
         ])
@@ -177,9 +175,7 @@ class WayznFirmwareSensor(WayznSettingEntity, SensorEntity):
 
 
 class LocalBrainSensor(CoordinatorEntity, SensorEntity):
-    """A live reading from the door (local mode). Unknown when the door isn't fresh.
-
-    Motor current is live, in amps (~0.03 A at rest)."""
+    """A live reading from the door (local mode). Unknown when the door isn't fresh."""
 
     _attr_has_entity_name = True
     _attr_state_class = SensorStateClass.MEASUREMENT

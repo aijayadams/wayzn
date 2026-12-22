@@ -119,7 +119,6 @@ seconds if the door wasn't reset, or type the door's key.
 | Hold open time | number (config), 3-600 s | How long the doorway must be clear before an auto-close |
 | Open position | number (config), 2.7-16.8 in | How far the door opens, in inches. With the control board, up to the door's full travel |
 | Presence threshold | number (config), 0.3-10 | Thermal score that means "a dog wants out" (lower = more sensitive) |
-| Motor current | sensor (diagnostic), A | Live motor current (~0.03 A at rest); updated every second while the door moves |
 | Presence | binary sensor (motion) | The door's thermal sensor sees a dog that wants out (what triggers auto open) |
 | Obstruction | binary sensor (occupancy) | The doorway isn't clear: the door won't close, and a closing door reverses |
 | Fault | binary sensor (problem) | On while the door has a latched fault (`reason` attribute); it then holds itself open and refuses closes. Unknown when the door isn't reporting |
