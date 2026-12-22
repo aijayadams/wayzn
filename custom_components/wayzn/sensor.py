@@ -24,19 +24,14 @@ async def async_setup_entry(
     """Set up Wayzn settings sensors."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
     if entry.data.get(CONF_MODE) == MODE_LOCAL:
-        # Replaced: motor current in the controller's raw units, and travel in encoder counts.
+        # Removed: the last move's raw motor numbers, motor current in the controller's raw units, travel in counts.
         registry = er.async_get(hass)
-        for old in ("motor_current", "last_move_peak_current", "travel_counts"):
+        for old in ("last_move_effort", "last_move_current_a", "last_move_current_limit_a", "motor_current",
+                    "last_move_peak_current", "travel_counts"):
             old_id = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.data[CONF_DEVICE_ID]}_{old}")
             if old_id:
                 registry.async_remove(old_id)
         async_add_entities([
-            LocalBrainSensor(coordinator, entry, "last_move_effort", "Last move effort", "mdi:arm-flex",
-                             unit=PERCENTAGE, attrs={"current_ma": "effort_current", "limit_ma": "effort_limit"}),
-            LocalBrainSensor(coordinator, entry, "last_move_current_a", "Last move current", "mdi:current-dc",
-                             unit=UnitOfElectricCurrent.AMPERE, device_class=SensorDeviceClass.CURRENT, precision=3),
-            LocalBrainSensor(coordinator, entry, "last_move_current_limit_a", "Last move current limit", "mdi:current-dc",
-                             unit=UnitOfElectricCurrent.AMPERE, device_class=SensorDeviceClass.CURRENT, precision=3),
             LocalBrainSensor(coordinator, entry, "motor_current_a", "Motor current", "mdi:current-dc",
                              unit=UnitOfElectricCurrent.AMPERE, device_class=SensorDeviceClass.CURRENT, precision=3),
             LocalBrainSensor(coordinator, entry, "travel_inches", "Travel", "mdi:ruler",
@@ -184,22 +179,16 @@ class WayznFirmwareSensor(WayznSettingEntity, SensorEntity):
 class LocalBrainSensor(CoordinatorEntity, SensorEntity):
     """A live reading from the door (local mode). Unknown when the door isn't fresh.
 
-    Last move effort: the motor current as a % of the motor controller's own current limit at that
-    moment (the limit follows the door's learned effort profile; over 100 % for ~350 ms is the
-    controller's own obstruction reversal), the highest of the move; the current and limit behind it
-    (mA) are attributes. Currents in amps: the controller reports mA (decoded from its firmware:
-    1.1 V/A sense chain). Last move current is the move's peak; Last move current limit is the
-    controller's limit at the move's highest effort; Motor current is live (~0.03 A at rest)."""
+    Motor current is live, in amps (~0.03 A at rest)."""
 
     _attr_has_entity_name = True
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator, entry: ConfigEntry, key: str, name: str, icon: str, unit=None,
-                 device_class=None, attrs: Optional[Dict[str, str]] = None, precision: Optional[int] = None) -> None:
+                 device_class=None, precision: Optional[int] = None) -> None:
         super().__init__(coordinator)
         self._key = key
-        self._attrs = attrs or {}
         device_id = entry.data[CONF_DEVICE_ID]
         self._attr_unique_id = f"{device_id}_{key}"
         self._attr_name = name
@@ -224,7 +213,3 @@ class LocalBrainSensor(CoordinatorEntity, SensorEntity):
             return None
         v = self._brain.get(self._key)
         return None if v is None or v < 0 else v
-
-    @property
-    def extra_state_attributes(self) -> Dict[str, Any]:
-        return {name: self._brain.get(key) for name, key in self._attrs.items()}
