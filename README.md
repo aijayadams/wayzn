@@ -97,8 +97,15 @@ Either way, the flow checks the door answers `/api/status` with that key before 
 
 **The door key.** The key Home Assistant got from the door is the door's API token, and also the
 password for its over-the-air firmware updates. To see it: Settings → Devices & services → Wayzn →
-**Configure** → **Show the door key**. The same menu has **Change the door key**, to type in a new one.
+**Configure** → **Show the door key**. The same menu has **Change the door key**, to type in a new one, and
+**Replace the door key with a new one**, which has the door make another; the old one then stops working everywhere.
 Keep the key private: anyone who has it can open the door.
+
+**Encryption.** With door firmware newer than 2026.12.23 everything between Home Assistant and the door is encrypted (with
+[Noise](https://noiseprotocol.org)), and once a door has been, Home Assistant never talks to it unencrypted again.
+The **Connection** sensor on the door's page shows it. A door that was set up with older firmware still accepts its
+old key unencrypted from others: choose **Replace the door key with a new one** once, and it takes only encrypted
+requests from then on.
 
 **Matter (Board swap).** The same menu has **Show the Matter pairing code**: the door's own 11-digit code, made by
 its Thread radio (no longer Matter's public test code), whether pairing is open, and how many controllers it is
@@ -122,6 +129,7 @@ seconds if the door wasn't reset, or type the door's key.
 | Presence | binary sensor (motion) | The door's thermal sensor sees a dog that wants out (what triggers auto open) |
 | Obstruction | binary sensor (occupancy) | The doorway isn't clear: the door won't close, and a closing door reverses |
 | Fault | binary sensor (problem) | On while the door has a latched fault (`reason` attribute); it then holds itself open and refuses closes. Unknown when the door isn't reporting |
+| Connection | sensor (diagnostic) | "Encrypted (Noise)" or "Not encrypted": how Home Assistant talks to the door. Unknown until the door has answered |
 | Arm engaged | binary sensor | Control board only. Off from when the arm is swung up off the panel until it is back down and the door's button is pressed: the door is then moved by hand, its state is unknown, and it refuses commands and ignores dogs |
 | Clear fault | button | Clears a fault the door latched (it holds itself open until then) |
 | Recalibrate | button (config) | The door runs its calibration (auto_zero) now: ~90 s, the door moves. Refused unless the door is still, the doorway clear and no fault latched |
