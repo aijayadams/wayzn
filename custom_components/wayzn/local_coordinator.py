@@ -350,6 +350,11 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
         _LOGGER.info("wayzn-brain auto-open %s", "on" if on else "off")
 
     @property
+    def encrypted(self) -> Optional[bool]:
+        """Whether the door's last answer came encrypted; None = no fresh answer to tell from."""
+        return None if self._stale else self._polls.secure is True
+
+    @property
     def settings(self) -> Dict[str, Any]:
         """The door's settings as last reported in /api/status (empty if unknown)."""
         if self._stale:
@@ -441,6 +446,7 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
         return {
             "mode": "local",
             "host": self._host,
+            "encrypted": self.encrypted,
             "stale": self._stale,
             "stale_reason": self._stale_reason,
             "stale_since": iso(self._stale_since),

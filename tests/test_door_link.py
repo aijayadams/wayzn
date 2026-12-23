@@ -228,6 +228,23 @@ def test_typing_the_key_again_is_the_way_back_to_an_older_door(hass, run):
     assert entry.data["secure"] is False
 
 
+def test_home_assistant_shows_whether_the_door_is_encrypted(hass, run):
+    door = NoiseDoor()
+    c, _ = _coordinator(hass, door)
+    assert c.encrypted is None  # not heard from yet
+    run(c.async_refresh())
+    assert c.encrypted is True and c.diagnostics["encrypted"] is True
+    door.fail = [asyncio.TimeoutError()] * 9
+    run(c.async_refresh())
+    assert c.encrypted is None  # nothing fresh to tell from
+
+    door = NoiseDoor()
+    door.old = True
+    c, _ = _coordinator(hass, door)
+    run(c.async_refresh())
+    assert c.encrypted is False
+
+
 @pytest.mark.skipif(not os.environ.get("WAYZN_BRAIN_HOST"), reason="no door given")
 def test_live(run):
     async def go():

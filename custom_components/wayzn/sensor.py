@@ -32,6 +32,7 @@ async def async_setup_entry(
             if old_id:
                 registry.async_remove(old_id)
         async_add_entities([
+            LocalConnectionSensor(coordinator, entry),
             LocalBrainSensor(coordinator, entry, "travel_inches", "Travel", "mdi:ruler",
                              unit=UnitOfLength.INCHES, device_class=SensorDeviceClass.DISTANCE, precision=2),
         ])
@@ -209,3 +210,33 @@ class LocalBrainSensor(CoordinatorEntity, SensorEntity):
             return None
         v = self._brain.get(self._key)
         return None if v is None or v < 0 else v
+
+
+class LocalConnectionSensor(CoordinatorEntity, SensorEntity):
+    """How Home Assistant talks to the door. Unknown while the door doesn't answer."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Connection"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_options = ["Encrypted (Noise)", "Not encrypted"]
+
+    def __init__(self, coordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        device_id = entry.data[CONF_DEVICE_ID]
+        self._attr_unique_id = f"{device_id}_connection"
+        self._attr_device_info = {
+            "identifiers": {(DOMAIN, device_id)},
+            "name": entry.data[CONF_DEVICE_LABEL],
+            "manufacturer": "Wayzn",
+            "model": "Smart Pet Door",
+        }
+
+    @property
+    def native_value(self) -> Optional[str]:
+        encrypted = self.coordinator.encrypted
+        return None if encrypted is None else self._attr_options[0 if encrypted else 1]
+
+    @property
+    def icon(self) -> str:
+        return {True: "mdi:lock", False: "mdi:lock-open-alert"}.get(self.coordinator.encrypted, "mdi:lock-question")
