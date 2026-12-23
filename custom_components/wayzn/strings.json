@@ -97,7 +97,8 @@
         "description": "Choose what to do.",
         "menu_options": {
           "show_key": "Show the door key",
-          "set_key": "Change the door key",
+          "new_key": "Replace the door key with a new one",
+          "set_key": "Type in the door key",
           "matter": "Show the Matter pairing code"
         }
       },
@@ -106,7 +107,7 @@
         "description": "The key of the dog door at {host}:\n\n`{key}`\n\nThe key is the door's API token and also the password for its over-the-air firmware updates. Keep it private: anyone with it can open the door. Submit to close this."
       },
       "set_key": {
-        "title": "Change the door key",
+        "title": "Type in the door key",
         "description": "Type the dog door's key (its API token), for example after the door was claimed by something else. Home Assistant checks the door accepts it before saving.",
         "data": {
           "token": "Door key (API token)"
@@ -119,18 +120,25 @@
           "open_pairing": "Open pairing for 15 minutes",
           "qr_code": "Scan with your Matter app"
         }
+      },
+      "new_key": {
+        "title": "Replace the door key",
+        "description": "The door at {host} makes a new key and gives it to Home Assistant, encrypted. The old key stops working, and from then on the door only takes encrypted requests.\n\nAnything else that uses the old key, such as the door page in a browser, needs the new one: choose \"Show the door key\" afterwards."
       }
     },
     "error": {
       "invalid_token": "The door didn't accept that key.",
       "cannot_connect": "Cannot reach the door. Check that it is on and on the network.",
-      "matter_not_ready": "The door's Thread radio hasn't given its pairing code yet. Try again in a minute."
+      "matter_not_ready": "The door's Thread radio hasn't given its pairing code yet. Try again in a minute.",
+      "not_encrypted": "This door's firmware can't encrypt yet. Update it first.",
+      "new_key_refused": "The door didn't give out a new key. Try again.",
+      "new_key_unsure": "The door stopped answering while it changed its key. Its new key is filled in below: submit once the door is reachable again. If the door refuses it, the old key still works and you can close this."
     },
     "abort": {
       "not_local": "Only a local dog door has options.",
       "no_matter": "This door has no Matter radio (only the Board swap has one).",
       "cannot_connect": "Cannot reach the door. Check that it is on and on the network.",
-      "invalid_token": "The door didn't accept Home Assistant's key: set it under Change the door key."
+      "invalid_token": "The door didn't accept Home Assistant's key: set it under Type in the door key."
     }
   }
 }

@@ -68,6 +68,7 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
         # Commands have a conversation of their own: an open never waits for a slow poll.
         self._polls = DoorLink(session, self._host, self._token, secure, HTTP_TIMEOUT_S)
         self._commands = DoorLink(session, self._host, self._token, secure, HTTP_TIMEOUT_S)
+        self.key_changing = False  # the options are replacing the door's key: a refusal now means nothing
         self._stale = True
         self._stale_reason: Optional[str] = "no status yet"
         self._stale_since: Optional[float] = time.time()
@@ -121,6 +122,8 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
             # Keep the entity available (HA skips service calls to unavailable entities;
             # an open must still be attempted) but report an honest unknown.
             return {"state": "unknown"}
+        if status == 401 and self.key_changing:
+            return self.data or {"state": "unknown"}
         if status == 401:
             # "not claimed" (factory reset) or "unauthorized" (claimed again since, or a wrong token).
             # Never a remembered state: HA marks the entities unavailable and starts a reauth, which

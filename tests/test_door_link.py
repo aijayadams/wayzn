@@ -29,6 +29,7 @@ class NoiseDoor:
         self.talks, self.asked, self.wire, self.fail = {}, [], [], []
         self.firmware = "Dec 1"
         self.n = 0
+        self.next = None
 
     def restart(self):
         self.talks = {}
@@ -67,7 +68,10 @@ class NoiseDoor:
         try:
             noise.read_message(bytes.fromhex(data))
         except Exception:
-            return UNAUTHORIZED
+            if not self.next or kind != "key":
+                return UNAUTHORIZED
+            self.key, self.next, self.talks = self.next, None, {}  # as if first used
+            return self.answer(method, path, headers, data)
         self.n += 1
         self.talks[f"{self.n:08x}"] = noise, kind
         return 200, f"{self.n:08x}" + bytes(noise.write_message()).hex()
@@ -80,6 +84,9 @@ class NoiseDoor:
             self.key, self.claimable = TOKEN, False
             return 200, {"ok": True, "token": TOKEN}
         assert kind == "key"
+        if path == "/api/key":
+            self.next = "n" * 52
+            return 200, {"ok": True, "token": self.next}
         if path == "/api/status":
             return _status(firmware=self.firmware)
         return 200, {"ok": True}
@@ -226,6 +233,72 @@ def test_typing_the_key_again_is_the_way_back_to_an_older_door(hass, run):
     flow.hass, flow.config_entry = hass, entry
     assert run(flow.async_step_set_key({"token": TOKEN}))["type"] == "create_entry"
     assert entry.data["secure"] is False
+
+
+def _options(hass, door, entry, coordinator=None):
+    from custom_components.wayzn import config_flow as cf
+
+    flow = cf.WayznOptionsFlow()
+    flow.hass, flow.config_entry = hass, entry
+    hass.data = {"wayzn": {entry.entry_id: coordinator}}
+    return flow
+
+
+def test_the_key_is_replaced(hass, run):
+    door = NoiseDoor()
+    c, entry = _coordinator(hass, door)
+    run(c.async_refresh())
+    flow = _options(hass, door, entry, c)
+    assert run(flow.async_step_new_key())["type"] == "form" and door.key == TOKEN
+    assert run(flow.async_step_new_key({}))["type"] == "create_entry"
+    assert entry.data["token"] == door.key == "n" * 52 and entry.data["secure"] is True
+    assert not c.key_changing and entry.reauths == 0 and "n" * 52 not in str(door.wire) and not door.in_plain()
+
+
+def test_a_poll_while_the_key_changes_asks_nobody_for_a_key(hass, run):
+    door = NoiseDoor()
+    c, entry = _coordinator(hass, door)
+    run(c.async_refresh())
+    door.key, door.talks, c.key_changing = "n" * 52, {}, True
+    run(c.async_refresh())
+    assert entry.reauths == 0 and c.data["state"] == "closed"
+    c.key_changing = False
+    run(c.async_refresh())
+    assert entry.reauths == 1
+
+
+def test_no_new_key_in_plain(hass, run):
+    door = NoiseDoor()
+    door.old = True
+    _, entry = _coordinator(hass, door)
+    res = run(_options(hass, door, entry).async_step_new_key({}))
+    assert res["errors"] == {"base": "not_encrypted"} and entry.data["token"] == TOKEN
+    assert ("POST", "/api/key", None) not in door.asked
+
+
+def test_a_new_key_is_not_lost_when_the_door_goes_away(hass, run, monkeypatch):
+    from custom_components.wayzn import config_flow as cf
+
+    async def at_once(_):
+        pass
+
+    monkeypatch.setattr(cf.asyncio, "sleep", at_once)
+    door = NoiseDoor()
+    _, entry = _coordinator(hass, door, secure=True)
+    api = door.api
+
+    def then_gone(method, path, body, kind="key"):
+        if path == "/api/key":
+            door.fail = [aiohttp.ClientError()] * 20
+        return api(method, path, body, kind)
+
+    door.api = then_gone
+    res = run(_options(hass, door, entry).async_step_new_key({}))
+    assert res["step_id"] == "set_key" and res["errors"] == {"base": "new_key_unsure"}
+    assert entry.data["token"] == TOKEN
+    door.fail = []
+    assert run(_options(hass, door, entry).async_step_set_key({"token": "n" * 52}))["type"] == "create_entry"
+    assert entry.data["token"] == "n" * 52
 
 
 def test_home_assistant_shows_whether_the_door_is_encrypted(hass, run):

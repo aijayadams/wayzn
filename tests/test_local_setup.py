@@ -289,7 +289,7 @@ def test_options_show_the_door_key(hass, run, caplog):
     entry = _local_entry(token=TOKEN)
     flow = _options(hass, entry)
     res = run(flow.async_step_init())
-    assert res["type"] == "menu" and res["menu_options"] == ["show_key", "set_key", "matter"]
+    assert res["type"] == "menu" and res["menu_options"] == ["show_key", "new_key", "set_key", "matter"]
     res = run(flow.async_step_show_key())
     assert res["description_placeholders"]["key"] == TOKEN and TOKEN not in caplog.text
     res = run(flow.async_step_show_key({}))

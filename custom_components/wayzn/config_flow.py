@@ -1,5 +1,6 @@
 """Config flow for Wayzn integration."""
 
+import asyncio
 import logging
 from typing import Any, Dict, Optional, Tuple
 
@@ -514,7 +515,7 @@ class WayznOptionsFlow(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         if self.config_entry.data.get(CONF_MODE) != MODE_LOCAL:
             return self.async_abort(reason="not_local")
-        return self.async_show_menu(step_id="init", menu_options=["show_key", "set_key", "matter"])
+        return self.async_show_menu(step_id="init", menu_options=["show_key", "new_key", "set_key", "matter"])
 
     async def async_step_matter(
         self, user_input: Optional[Dict[str, Any]] = None
@@ -576,6 +577,57 @@ class WayznOptionsFlow(config_entries.OptionsFlow):
                 "host": self.config_entry.data.get(CONF_HOST, ""),
             },
         )
+
+    async def async_step_new_key(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> ConfigFlowResult:
+        """The door makes a new key and gives it to us encrypted. The old one works until the new one is first used."""
+        entry = self.config_entry
+        host = entry.data[CONF_HOST]
+        errors: Dict[str, str] = {}
+        if user_input is not None:
+            new, error = await self._ask_for_key(entry, host)
+            if new:
+                coordinator = self.hass.data.get(DOMAIN, {}).get(entry.entry_id)
+                if coordinator:
+                    coordinator.key_changing = True  # its polls still use the old key
+                try:
+                    for _ in range(4):
+                        kept, error = await _door_check(self.hass, host, new, True)
+                        if error != ERROR_CANNOT_CONNECT:
+                            break
+                        await asyncio.sleep(2)
+                    if not error:
+                        _LOGGER.info("wayzn-brain at %s: the door has a new key", host)
+                        self.hass.config_entries.async_update_entry(entry, data={**entry.data, **kept})
+                        return self.async_create_entry(data=dict(entry.options))
+                    if (await _door_check(self.hass, host, entry.data[CONF_TOKEN], True))[1]:
+                        # It may or may not have taken it: the new key must not get lost.
+                        return self.async_show_form(step_id="set_key", errors={"base": "new_key_unsure"},
+                                                    data_schema=vol.Schema({vol.Required(CONF_TOKEN, default=new): cv.string}))
+                finally:
+                    if coordinator:
+                        coordinator.key_changing = False
+            errors["base"] = error or ERROR_CANNOT_CONNECT
+        return self.async_show_form(step_id="new_key", data_schema=vol.Schema({}), errors=errors,
+                                    description_placeholders={"host": host})
+
+    async def _ask_for_key(self, entry, host: str) -> Tuple[Optional[str], Optional[str]]:
+        link = _door_link(self.hass, host, entry.data[CONF_TOKEN], entry.data.get(CONF_SECURE, False))
+        try:
+            status, _ = await link.request("GET", "/api/status")
+            if not link.secure:
+                return None, "not_encrypted"  # never a new key in plain
+            if status == 200:
+                status, body = await link.request("POST", "/api/key")
+        except Exception as e:  # noqa: BLE001 - unreachable
+            _LOGGER.error("wayzn-brain at %s: no new key: %s", host, e)
+            return None, ERROR_CANNOT_CONNECT
+        if status == 401:
+            return None, ERROR_INVALID_TOKEN
+        if status != 200 or not body.get("token"):
+            return None, "new_key_refused"
+        return str(body["token"]), None
 
     async def async_step_set_key(
         self, user_input: Optional[Dict[str, Any]] = None
