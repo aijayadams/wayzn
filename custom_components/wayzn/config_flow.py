@@ -592,7 +592,7 @@ class WayznOptionsFlow(config_entries.OptionsFlow):
                 if coordinator:
                     coordinator.key_changing = True  # its polls still use the old key
                 try:
-                    for _ in range(4):
+                    for _ in range(15):  # it only takes a new key while it is still: a move lasts up to 20 s or so
                         kept, error = await _door_check(self.hass, host, new, True)
                         if error != ERROR_CANNOT_CONNECT:
                             break
