@@ -6,6 +6,7 @@ never moves the door.
 """
 
 import asyncio
+import json
 import os
 import sys
 import types
@@ -29,6 +30,9 @@ class _Resp:
     async def json(self, content_type=None):
         return self._body
 
+    async def text(self):
+        return json.dumps(self._body)
+
     async def __aenter__(self):
         return self
 
@@ -43,8 +47,10 @@ class FakeSession:
         self.script = {k: list(v) for k, v in script.items()}
         self.calls = []
 
-    def request(self, method, url, headers=None, timeout=None, json=None):
+    def request(self, method, url, headers=None, timeout=None, json=None, data=None):
         path = url.split("//", 1)[1].split("/", 1)[1]
+        if path.startswith("noise/") and "/" + path not in self.script:  # a door that can't speak encrypted
+            return _Resp(404, {"ok": False, "reason": "not found"})
         self.calls.append((method, "/" + path, headers, json) if json is not None else (method, "/" + path, headers))
         nxt = self.script["/" + path].pop(0)
         if isinstance(nxt, Exception):
@@ -300,6 +306,7 @@ def test_live_status_only(hass, run):
             hass.session = s
             entry = types.SimpleNamespace(data={"host": os.environ["WAYZN_BRAIN_HOST"],
                                                 "token": os.environ["WAYZN_BRAIN_TOKEN"]})
+            hass.config_entries = types.SimpleNamespace(async_update_entry=lambda entry, data: setattr(entry, "data", data))
             c = lc.LocalBrainCoordinator(hass, entry)
             await c.async_refresh()
             return c

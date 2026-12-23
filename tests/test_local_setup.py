@@ -144,7 +144,8 @@ def test_new_door_is_found_confirmed_and_claimed(hass, run):
     assert flow.context["title_placeholders"] == {"name": "wayzn-esp"} and hass.session.calls == []
     res = step(run, flow.async_step_zeroconf_confirm({"label": "Dog Door"}))
     assert res["type"] == "create_entry" and res["unique_id"] == "wayzn-esp"
-    assert res["data"] == {"mode": "local", "host": HOST, "token": TOKEN, "device_id": "wayzn-esp", "label": "Dog Door"}
+    assert res["data"] == {"mode": "local", "host": HOST, "token": TOKEN, "device_id": "wayzn-esp",
+                           "label": "Dog Door", "secure": False}
 
 
 def test_found_door_that_is_claimed_asks_for_the_button(hass, run):

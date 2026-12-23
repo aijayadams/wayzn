@@ -30,7 +30,8 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_HOST, CONF_TOKEN, DOMAIN
+from .const import CONF_HOST, CONF_SECURE, CONF_TOKEN, DOMAIN
+from .door_link import DoorLink, NotEncrypted
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,7 +63,11 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
         self.config_entry = config_entry
         self._host: str = config_entry.data[CONF_HOST]
         self._token: str = config_entry.data[CONF_TOKEN]
-        self._session = async_get_clientsession(hass)
+        session = async_get_clientsession(hass)
+        secure = config_entry.data.get(CONF_SECURE) or None
+        # Commands have a conversation of their own: an open never waits for a slow poll.
+        self._polls = DoorLink(session, self._host, self._token, secure, HTTP_TIMEOUT_S)
+        self._commands = DoorLink(session, self._host, self._token, secure, HTTP_TIMEOUT_S)
         self._stale = True
         self._stale_reason: Optional[str] = "no status yet"
         self._stale_since: Optional[float] = time.time()
@@ -79,26 +84,37 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
         self._link_alert_active = False
 
     # ------------------------------------------------------------------ http
-    @property
-    def _base(self) -> str:
-        return f"http://{self._host}"
+    async def _request(
+        self, method: str, path: str, body: Optional[Dict[str, Any]] = None
+    ) -> tuple[int, Dict[str, Any]]:
+        return await self._commands.request(method, path, body)
 
-    async def _request(self, method: str, path: str) -> tuple[int, Dict[str, Any]]:
-        headers = {"Authorization": f"Bearer {self._token}"}
-        async with self._session.request(
-            method, self._base + path, headers=headers, timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT_S)
-        ) as resp:
-            try:
-                body = await resp.json(content_type=None)
-            except (aiohttp.ContentTypeError, ValueError):
-                body = {}
-            return resp.status, body or {}
+    def _learn_from_poll(self, body: Dict[str, Any]) -> None:
+        """Whether the door speaks encrypted: kept with the entry once it does, asked again after an update."""
+        secure = self._polls.secure
+        if secure and not self.config_entry.data.get(CONF_SECURE):
+            _LOGGER.info("wayzn-brain at %s: encrypted from now on", self._host)
+            self.hass.config_entries.async_update_entry(
+                self.config_entry, data={**self.config_entry.data, CONF_SECURE: True}
+            )
+        if secure is not None:
+            self._commands.secure = secure
+        if self._raw and body.get("firmware") != self._raw.get("firmware"):
+            self._polls.look_again()
+            self._commands.look_again()
 
     # ------------------------------------------------------------------ poll
     async def _async_update_data(self) -> Dict[str, Any]:
         self._last_poll_at = time.time()
         try:
-            status, body = await self._request("GET", "/api/status")
+            status, body = await self._polls.request("GET", "/api/status")
+        except NotEncrypted:
+            self._enter_stale(
+                "the door doesn't speak encrypted any more, so it isn't sent the key; if you put older firmware on it, "
+                "type its key again in the door's options"
+            )
+            self._check_link_alert()
+            return {"state": "unknown"}
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             self._enter_stale(f"door unreachable: {e.__class__.__name__}")
             self._check_link_alert()
@@ -118,6 +134,7 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
 
         self._last_ok_at = time.time()
         self._clear_link_alert()
+        self._learn_from_poll(body)
         self._raw = body
         state = body.get("state", "unknown")
         age = body.get("status_age_ms")
@@ -314,19 +331,13 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
 
     async def async_set_auto(self, on: bool) -> None:
         """Turn the door's Grid-EYE auto-open on/off, then confirm it took."""
-        headers = {"Authorization": f"Bearer {self._token}"}
         last_err: Optional[Exception] = None
         for attempt in range(1, 4):
             try:
-                async with self._session.request(
-                    "POST", self._base + "/api/auto", headers=headers, json={"on": on},
-                    timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT_S),
-                ) as resp:
-                    body = await resp.json(content_type=None) or {}
-                    if resp.status == 200 and body.get("ok"):
-                        break
-                    raise HomeAssistantError(f"Dog door refused auto {'on' if on else 'off'}: "
-                                             f"{body.get('reason') or resp.status}")
+                status, body = await self._request("POST", "/api/auto", {"on": on})
+                if status == 200 and body.get("ok"):
+                    break
+                raise HomeAssistantError(f"Dog door refused auto {'on' if on else 'off'}: {body.get('reason') or status}")
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 last_err = e
                 await asyncio.sleep(1)
@@ -347,14 +358,8 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
 
     async def async_set_settings(self, changes: Dict[str, Any]) -> None:
         """POST /api/settings (all or nothing on the door), then confirm every value took."""
-        headers = {"Authorization": f"Bearer {self._token}"}
         try:
-            async with self._session.request(
-                "POST", self._base + "/api/settings", headers=headers, json=changes,
-                timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT_S),
-            ) as resp:
-                body = await resp.json(content_type=None) or {}
-                status = resp.status
+            status, body = await self._request("POST", "/api/settings", changes)
         except (aiohttp.ClientError, asyncio.TimeoutError) as e:
             raise HomeAssistantError(f"Dog door unreachable: {e}") from e
         if status != 200 or not body.get("ok"):

@@ -19,6 +19,7 @@ MODE_CLOUD = "cloud"
 MODE_LOCAL = "local"
 CONF_HOST = "host"
 CONF_TOKEN = "token"
+CONF_SECURE = "secure"  # the door has spoken encrypted: never in plain again
 DEFAULT_LOCAL_HOST = "wayzn-esp.local"
 DEFAULT_LOCAL_LABEL = "Dog Door"  # the device name; the cover is named after it (cover.dog_door)
 
