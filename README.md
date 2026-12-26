@@ -112,6 +112,13 @@ its Thread radio (no longer Matter's public test code), whether pairing is open,
 paired with. Tick **Open pairing for 15 minutes** and submit to let another Matter controller (Apple Home, Google
 Home) add the door. An ESP32 Add-on has no Matter radio, so this says so.
 
+**Sensor view.** With firmware that reports it, a dashboard card shows live what the door's thermal sensor sees, in 16 cells.
+Edit a dashboard → **Add card** → **Wayzn sensor view**. An administrator can press a cell to mute it: heat there no longer opens
+the door or keeps it open. Mute only cells no dog uses: the door doesn't see a dog there, and only the motor's force limit would
+stop it closing on one. The card warns about cells that noticed a dog
+([more](https://github.com/aijayadams/wayzn-afterlife/blob/main/docs/DETECTION.md#muted-cells)). With more than one door, add
+`entry_id:` to the card's YAML. If the card isn't in the list after an update, reload the browser page.
+
 **If the door stops accepting the key** (after a factory reset, or when something else claimed the door),
 its entities go unavailable rather than show an old state, and Home Assistant asks you to reconnect it
 (a repair under Settings). Submit with the token empty, after holding the door's setup button for 5

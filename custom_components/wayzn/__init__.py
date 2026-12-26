@@ -20,6 +20,13 @@ async def async_setup_entry(hass, entry) -> bool:
         from .local_coordinator import LocalBrainCoordinator
 
         coordinator = LocalBrainCoordinator(hass, entry)
+
+        from .cells import async_setup_cells
+
+        try:
+            await async_setup_cells(hass)
+        except Exception:  # only a dashboard card: never a reason to be without the door
+            _LOGGER.exception("The sensor view card can't be offered")
     else:
         from .coordinator import WayznDataUpdateCoordinator
 
