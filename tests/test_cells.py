@@ -53,7 +53,7 @@ class Door(cells.LocalBrainCoordinator):
 
     def __init__(self, muted=0, refuse=None):
         self.brain = {"cell_heat": HEAT, "cell_dogs": [0] * 8 + [7] + [0] * 7}
-        self.settings = {"muted_cells": muted, "occupied_threshold": 0.6}
+        self.settings = {"muted_cells": muted, "cell_view": 0, "occupied_threshold": 0.6}
         self.listeners, self.sent, self.refuse = [], [], refuse
 
     def async_add_listener(self, f):
@@ -88,7 +88,7 @@ def test_view_follows_every_poll_and_ends():
     door, c = Door(muted=3), Connection()
     cells.ws_subscribe(_hass(a=door), c, {"id": 5})
     assert c.results == [5]
-    assert c.events == [{"available": True, "heat": HEAT, "dogs": door.brain["cell_dogs"], "muted": 3, "level": 0.6}]
+    assert c.events == [{"available": True, "heat": HEAT, "dogs": door.brain["cell_dogs"], "muted": 3, "view": 0, "level": 0.6}]
     door.stale = True
     door.listeners[0]()
     assert not c.events[1]["available"] and "heat" not in c.events[1]  # nothing old is passed on
@@ -131,6 +131,16 @@ def test_mute_refused(run):
     assert c.errors == ["door_refused", "not_available", "not_available", "door_refused"] and not c.results
 
 
+def test_view(run):
+    door, old, c = Door(muted=3), Door(), Connection()
+    run(cells.ws_view(_hass(a=door), c, {"id": 1, "view": 1}))
+    assert door.sent == [{"cell_view": 1}] and c.results == [1] and cells.ws_view.admin
+    del old.settings["cell_view"]
+    assert cells.cells_now(old)["view"] is None and cells.cells_now(old)["available"]
+    run(cells.ws_view(_hass(a=old), c, {"id": 2, "view": 1}))
+    assert not old.sent and c.errors == ["not_available"]
+
+
 def test_offered_once(run):
     paths = []
 
@@ -144,5 +154,5 @@ def test_offered_once(run):
                                  http=types.SimpleNamespace(async_register_static_paths=static))
     run(cells.async_setup_cells(hass))
     run(cells.async_setup_cells(hass))
-    assert len(paths) == len(hass.urls) == 1 and len(hass.commands) == 2
+    assert len(paths) == len(hass.urls) == 1 and len(hass.commands) == 3
     assert hass.urls[0].startswith(paths[0][0] + "?v=")

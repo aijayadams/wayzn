@@ -23,7 +23,7 @@ READY = f"{DOMAIN}_cells_ready"
 
 
 async def async_setup_cells(hass: HomeAssistant) -> None:
-    """Offer the card and its two commands, once however many doors there are."""
+    """Offer the card and its commands, once however many doors there are."""
     if hass.data.get(READY):
         return
     hass.data[READY] = True
@@ -32,6 +32,7 @@ async def async_setup_cells(hass: HomeAssistant) -> None:
     frontend.add_extra_js_url(hass, f"{CARD_URL}?v={changed}")
     websocket_api.async_register_command(hass, ws_subscribe)
     websocket_api.async_register_command(hass, ws_mute)
+    websocket_api.async_register_command(hass, ws_view)
 
 
 def _door(hass: HomeAssistant, entry_id: Optional[str]) -> Optional[LocalBrainCoordinator]:
@@ -52,6 +53,7 @@ def cells_now(door: LocalBrainCoordinator) -> Dict[str, Any]:
         "heat": door.brain["cell_heat"],
         "dogs": door.brain.get("cell_dogs") or [0] * CELLS,
         "muted": muted,
+        "view": door.settings.get("cell_view"),  # None: this firmware has only the whole view
         "level": door.settings.get("occupied_threshold") or 0.6,
     }
 
@@ -96,13 +98,31 @@ def ws_subscribe(hass: HomeAssistant, connection, msg: Dict[str, Any]) -> None:
 @websocket_api.async_response
 async def ws_mute(hass: HomeAssistant, connection, msg: Dict[str, Any]) -> None:
     """Mute one cell, or turn it back on."""
+    await _change(hass, connection, msg, "muted_cells", lambda now: with_cell(now, msg["cell"], msg["muted"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/cells/view",
+        vol.Optional("entry_id"): str,
+        vol.Required("view"): vol.All(int, vol.Range(min=0, max=2)),
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_view(hass: HomeAssistant, connection, msg: Dict[str, Any]) -> None:
+    """Spread the cells over the whole view (0) or one half of it (1, 2). The door turns every cell back on."""
+    await _change(hass, connection, msg, "cell_view", lambda now: msg["view"])
+
+
+async def _change(hass: HomeAssistant, connection, msg: Dict[str, Any], setting: str, new) -> None:
     door = _door(hass, msg.get("entry_id"))
-    now = None if door is None or door.stale else door.settings.get("muted_cells")
+    now = None if door is None or door.stale else door.settings.get(setting)
     if now is None:
         connection.send_error(msg["id"], "not_available", "The door can't be reached, or its firmware is too old")
         return
     try:
-        await door.async_set_settings({"muted_cells": with_cell(now, msg["cell"], msg["muted"])})
+        await door.async_set_settings({setting: new(now)})
     except HomeAssistantError as e:
         connection.send_error(msg["id"], "door_refused", str(e))
         return

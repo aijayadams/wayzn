@@ -1,6 +1,6 @@
 // Dashboard card: what the door's thermal sensor sees, live, in 4 x 4 cells. Press a cell to mute it.
 // Loaded by the Wayzn integration in local mode. Config: { type: "custom:wayzn-cells-card", title?, entry_id?, door_side? }
-// The sensor's first column is the one by the door. Seen from inside, facing the door, that is on the right; `door_side: left`
+// The sensor's last column is the one by the door. Seen from inside, facing the door, that is on the left; `door_side: right`
 // is for a door fitted the other way round. The cells' numbers on the door are the same either way.
 const CELLS = 16;
 const SILENT_MS = 5000; // the door is asked every second: nothing for this long means the view is old
@@ -8,7 +8,11 @@ const SILENT_MS = 5000; // the door is asked every second: nothing for this long
 const STYLE = `
   .in { padding: 0 16px 16px; }
   .view { display: flex; gap: 8px; max-width: 380px; margin: 0 auto 12px; }
-  .view.left { flex-direction: row-reverse; }
+  .view.right { flex-direction: row-reverse; }
+  .unused { flex: 1; border-radius: 10px; display: flex; align-items: center; justify-content: center; text-align: center;
+    padding: 6px; font-size: 13px; border: 1px solid var(--divider-color);
+    background: repeating-linear-gradient(45deg, transparent 0 6px, var(--divider-color) 6px 7px); }
+  .unused span { background: var(--card-background-color); border-radius: 6px; padding: 4px 6px; }
   .doorside { flex: none; width: 32px; border-radius: 8px; background: #1e3a5f; color: #fff; display: flex; align-items: center;
     justify-content: center; writing-mode: vertical-rl; font-weight: 700; letter-spacing: .3em; border: 2px solid #f4c542; }
   .grid { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
@@ -26,6 +30,7 @@ const STYLE = `
   .ask button { font: inherit; border-radius: 8px; padding: 6px 12px; cursor: pointer; border: 1px solid var(--divider-color);
     background: var(--card-background-color); color: var(--primary-text-color); }
   p { margin: 0 0 6px; font-size: 13px; color: var(--secondary-text-color); }
+  .link { font: inherit; border: 0; padding: 0; background: none; color: var(--primary-color); cursor: pointer; text-decoration: underline; }
   p.bad { color: var(--error-color); }
   [hidden] { display: none !important; }`;
 
@@ -35,8 +40,8 @@ class WayznCellsCard extends HTMLElement {
     if (this._head) { this._head.header = config.title ?? "What the door's sensor sees"; this._show(); }
   }
 
-  get _doorLeft() { return this._config?.door_side === "left"; }
-  _column(c) { return this._doorLeft ? c & 3 : 3 - (c & 3); }
+  get _doorRight() { return this._config?.door_side === "right"; }
+  _column(c) { return this._doorRight ? c & 3 : 3 - (c & 3); }
 
   set hass(hass) {
     this._hass = hass;
@@ -59,13 +64,17 @@ class WayznCellsCard extends HTMLElement {
 
   _build() {
     const root = this.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${STYLE}</style><ha-card><div class="in"><div class="view"><div class="grid" role="group"></div><div class="doorside">DOOR</div></div>
+    root.innerHTML = `<style>${STYLE}</style><ha-card><div class="in"><div class="view"><div class="doorside">DOOR</div>
+      <div class="unused door" hidden><span>The door fills this half: ignored</span></div><div class="grid" role="group"></div>
+      <div class="unused far" hidden><span>Ignored</span></div></div>
       <div class="ask" hidden><span></span><div><button class="yes">Mute it</button><button class="no">Leave it on</button></div></div>
-      <p class="msg"></p><p>Seen from inside, facing the door. The number is how much warmer than the empty doorway a cell is, in °C. An orange edge is warm enough to
+      <p class="half"><span></span> <button class="link"></button></p><p class="msg"></p><p>Seen from inside, facing the door. The number is how much warmer than the empty doorway a cell is, in °C. An orange edge is warm enough to
       keep the door open. Press a cell to mute it: heat there no longer opens the door or keeps it open. Mute only cells no dog
       uses: the door doesn't see a dog there, and only the motor's force limit would stop it closing on one.</p></div></ha-card>`;
     const get = s => root.querySelector(s);
-    this._head = get("ha-card"); this._grid = get(".grid"); this._ask = get(".ask"); this._msg = get(".msg"); this._view = get(".view");
+    this._head = get("ha-card"); this._grid = get(".grid"); this._ask = get(".ask"); this._msg = get(".msg"); this._view = get(".view"); this._half = get(".half");
+    this._offDoor = get(".unused.door"); this._offFar = get(".unused.far");
+    this._half.lastElementChild.onclick = () => { this._stopAsking(); this._send("view", { view: this._data.view ? 0 : 1 }); };
     this._head.header = this._config?.title ?? "What the door's sensor sees";
     for (let c = 0; c < CELLS; c++) {
       const b = document.createElement("button");
@@ -110,7 +119,12 @@ class WayznCellsCard extends HTMLElement {
   _show() {
     if (!this._grid) return;
     const d = this._data, ok = !!d?.available;
-    this._view.className = this._doorLeft ? "view left" : "view";
+    this._view.className = this._doorRight ? "view right" : "view";
+    this._offDoor.hidden = d?.view !== 1; this._offFar.hidden = d?.view !== 2;
+    this._half.hidden = !ok || d.view == null;
+    this._half.firstElementChild.textContent = d?.view ? "All 16 cells cover one half of the view; the other half counts for nothing."
+      : "Half of the view only sees the door itself?";
+    this._half.lastElementChild.textContent = d?.view ? "Use the whole view" : "Put all 16 cells on the other half";
     this._grid.className = "grid" + (ok ? "" : " old");
     [...this._grid.children].forEach((b, c) => {
       const off = ok && !!(d.muted >> c & 1), heat = ok ? d.heat[c] : undefined;
@@ -145,13 +159,15 @@ class WayznCellsCard extends HTMLElement {
     this._ask.hidden = false;
   }
 
-  async _mute(cell, muted) {
+  _mute(cell, muted) { return this._send("mute", { cell, muted }); }
+
+  async _send(what, data) {
     const entry = this._config?.entry_id ? { entry_id: this._config.entry_id } : {};
     try {
-      await this._hass.connection.sendMessagePromise({ type: "wayzn/cells/mute", cell, muted, ...entry });
+      await this._hass.connection.sendMessagePromise({ type: `wayzn/cells/${what}`, ...data, ...entry });
     } catch (e) {
       this.dispatchEvent(new CustomEvent("hass-notification", { bubbles: true, composed: true,
-        detail: { message: e.code === "unauthorized" ? "Only an administrator can mute cells." : `Not changed: ${e.message}` } }));
+        detail: { message: e.code === "unauthorized" ? "Only an administrator can change this." : `Not changed: ${e.message}` } }));
     }
   }
 }
