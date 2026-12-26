@@ -117,7 +117,8 @@ Edit a dashboard → **Add card** → **Wayzn sensor view**. An administrator ca
 the door or keeps it open. Mute only cells no dog uses: the door doesn't see a dog there, and only the motor's force limit would
 stop it closing on one. The card warns about cells that noticed a dog
 ([more](https://github.com/aijayadams/wayzn-afterlife/blob/main/docs/DETECTION.md#muted-cells)). With more than one door, add
-`entry_id:` to the card's YAML. If the card isn't in the list after an update, reload the browser page.
+`entry_id:` to the card's YAML. The grid is drawn as seen from inside, facing the door; if the DOOR bar is on the wrong side,
+add `door_side: left`. If the card isn't in the list after an update, reload the browser page.
 
 **If the door stops accepting the key** (after a factory reset, or when something else claimed the door),
 its entities go unavailable rather than show an old state, and Home Assistant asks you to reconnect it
