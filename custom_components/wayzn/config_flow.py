@@ -44,6 +44,10 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# How long the door may take to forget its Matter pairings (seconds between looks, and how many looks).
+MATTER_FORGET_WAIT = 2
+MATTER_FORGET_TRIES = 10
+
 
 # ----------------------------------------------------------------------
 # Local mode: talking to the door (setup, reauth, options)
@@ -520,7 +524,7 @@ class WayznOptionsFlow(config_entries.OptionsFlow):
     async def async_step_matter(
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> ConfigFlowResult:
-        """The door's own Matter pairing code (Board swap), and a way to open pairing for 15 minutes."""
+        """The door's own Matter pairing code (Board swap), and ways to open pairing and to forget every pairing."""
         entry = self.config_entry
         link = _door_link(
             self.hass, entry.data[CONF_HOST], entry.data.get(CONF_TOKEN, ""), entry.data.get(CONF_SECURE, False)
@@ -528,11 +532,24 @@ class WayznOptionsFlow(config_entries.OptionsFlow):
         errors: Dict[str, str] = {}
         try:
             if user_input is not None:
-                if not user_input.get("open_pairing"):
+                forget = user_input.get("forget_pairings")
+                if not forget and not user_input.get("open_pairing"):
                     return self.async_create_entry(data=dict(entry.options))
-                status, body = await link.request("POST", "/api/matter/open")
-                if status != 200 or not body.get("ok"):
+                # Forgetting opens pairing too.
+                status, body = await link.request("POST", "/api/matter/forget" if forget else "/api/matter/open")
+                if forget and status == 404:
+                    errors["base"] = "matter_no_forget"
+                elif status != 200 or not body.get("ok"):
                     errors["base"] = "matter_not_ready"
+                elif forget:
+                    # The radio removes them one by one and restarts.
+                    for _ in range(MATTER_FORGET_TRIES):
+                        await asyncio.sleep(MATTER_FORGET_WAIT)
+                        status, body = await link.request("GET", "/api/matter")
+                        if status == 200 and body.get("fabrics") == 0 and body.get("window_open"):
+                            break
+                    else:
+                        errors["base"] = "matter_not_forgotten"
             status, body = await link.request("GET", "/api/matter")
         except Exception:  # noqa: BLE001 - the door can't be reached
             return self.async_abort(reason="cannot_connect")
@@ -552,6 +569,7 @@ class WayznOptionsFlow(config_entries.OptionsFlow):
                 {"data": str(body["qr"]), "scale": 6, "error_correction_level": "medium"}
             )
         fields[vol.Optional("open_pairing", default=False)] = bool
+        fields[vol.Optional("forget_pairings", default=False)] = bool
         return self.async_show_form(
             step_id="matter",
             data_schema=vol.Schema(fields),

@@ -118,6 +118,7 @@
         "description": "To add this door to Apple Home, Google Home or another Matter controller, choose \"add a Matter device\", then scan the QR code below or enter this code:\n\n## {manual}\n\nPairing is **{window}** now, and the door is paired with {fabrics} controller(s). Pairing must be open: tick the box below and submit to open it for 15 minutes (holding the door's button for 5 seconds does the same).\n\nQR payload, for apps that take it as text: `{qr}`",
         "data": {
           "open_pairing": "Open pairing for 15 minutes",
+          "forget_pairings": "Forget every Matter pairing, then open pairing (every Matter app has to add the door again)",
           "qr_code": "Scan with your Matter app"
         }
       },
@@ -130,6 +131,8 @@
       "invalid_token": "The door didn't accept that key.",
       "cannot_connect": "Cannot reach the door. Check that it is on and on the network.",
       "matter_not_ready": "The door's Thread radio hasn't given its pairing code yet. Try again in a minute.",
+      "matter_no_forget": "This door's firmware can't forget its Matter pairings yet. Update it first.",
+      "matter_not_forgotten": "The door hasn't confirmed that its Matter pairings are gone. Look again in a minute.",
       "not_encrypted": "This door's firmware can't encrypt yet. Update it first.",
       "new_key_refused": "The door didn't give out a new key. Try again.",
       "new_key_unsure": "The door stopped answering while it changed its key. Its new key is filled in below: submit once the door is reachable again. If the door refuses it, the old key still works and you can close this."

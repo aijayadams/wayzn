@@ -333,6 +333,22 @@ def test_options_open_matter_pairing(hass, run):
     assert run(flow.async_step_matter({"open_pairing": False}))["type"] == "create_entry"
 
 
+def test_options_forget_the_matter_pairings(hass, run, monkeypatch):
+    monkeypatch.setattr(cf, "MATTER_FORGET_WAIT", 0)
+    monkeypatch.setattr(cf, "MATTER_FORGET_TRIES", 2)
+    flow = _options(hass, _local_entry(token=TOKEN))
+    done = (200, dict(MATTER[1], window_open=True, fabrics=0))
+    hass.session = FakeSession({"/api/matter/forget": [(200, {"ok": True})], "/api/matter": [MATTER, done, done]})
+    res = run(flow.async_step_matter({"forget_pairings": True, "open_pairing": True}))
+    assert res["description_placeholders"]["fabrics"] == "0" and not res["errors"]
+    assert ("POST", "/api/matter/forget") in _paths(hass) and ("POST", "/api/matter/open") not in _paths(hass)
+    # Never says they are gone while the door doesn't.
+    hass.session = FakeSession({"/api/matter/forget": [(200, {"ok": True})], "/api/matter": [MATTER] * 3})
+    assert run(flow.async_step_matter({"forget_pairings": True}))["errors"] == {"base": "matter_not_forgotten"}
+    hass.session = FakeSession({"/api/matter/forget": [(404, {"ok": False})], "/api/matter": [MATTER]})
+    assert run(flow.async_step_matter({"forget_pairings": True}))["errors"] == {"base": "matter_no_forget"}
+
+
 def test_options_matter_on_a_door_without_it(hass, run):
     flow = _options(hass, _local_entry(token=TOKEN))
     hass.session = FakeSession({"/api/matter": [(404, {"ok": False, "reason": "not found"})]})
