@@ -110,7 +110,8 @@ requests from then on.
 **Matter (Board swap).** The same menu has **Show the Matter pairing code**: the door's own 11-digit code, made by
 its Thread radio (no longer Matter's public test code), whether pairing is open, and how many controllers it is
 paired with. Tick **Open pairing for 15 minutes** and submit to let another Matter controller (Apple Home, Google
-Home) add the door. An ESP32 Add-on has no Matter radio, so this says so.
+Home) add the door. If pairing gets stuck, tick **Forget every Matter pairing** instead: every Matter app then has to add
+the door again (door firmware 2026.12.28.1 or later). An ESP32 Add-on has no Matter radio, so this says so.
 
 **Sensor view.** With firmware that reports it, a dashboard card shows live what the door's thermal sensor sees, in 16 cells.
 Edit a dashboard → **Add card** → **Wayzn sensor view**. An administrator can press a cell to mute it: heat there no longer opens
