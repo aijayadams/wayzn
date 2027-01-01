@@ -49,6 +49,7 @@ DEVICE_CONTROL_BOARD = "control-board"
 NOTIFY_COMMAND_ID = "wayzn_command_failed"
 NOTIFY_FAULT_ID = "wayzn_fault"
 NOTIFY_POSITION_ID = "wayzn_position_unknown"
+NOTIFY_ARM_ID = "wayzn_arm_sensor"
 NOTIFY_SENSOR_ID = "wayzn_sensor_down"
 DOOR_ALERT_AFTER_S = 120  # position unknown / sensor down this long (a reboot or calibration is shorter)
 NOTIFY_LINK_ID = "wayzn_brain_unreachable"
@@ -142,10 +143,12 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
         state = body.get("state", "unknown")
         age = body.get("status_age_ms")
         old = isinstance(age, (int, float)) and age > STALE_STATUS_MS
-        if body.get("engaged") is False and not old:
-            # The arm is swung up, on purpose: the door is reporting fine, but it can't know where the panel is.
+        if (body.get("engaged") is False or body.get("staying_put")) and not old:
+            # The arm is swung up, or the door was told to stay put after a power cut: it is reporting fine, but it
+            # can't know where the panel is. So its settings and sensors stay good.
             self._exit_stale()
-            state = "unknown"
+            if body.get("engaged") is False:
+                state = "unknown"
         elif state == "unknown" or (isinstance(age, (int, float)) and age > STALE_STATUS_MS):
             self._enter_stale(f"door reports {state} (detail {body.get('detail')}, status age {age} ms)")
             state = "unknown"
@@ -230,11 +233,19 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
         self._sustained(
             NOTIFY_POSITION_ID, b.get("position") not in (None, "known") and b.get("engaged") is not False,
             "Dog door doesn't know its position",
+            f"The dog door is staying put: {b['staying_put']}."
+            if b.get("staying_put") else
             "The dog door doesn't know where it is and hasn't found out by itself. Check that nothing is in "
             "its way, then open it: that finds the open end again."
             if b.get("device") == DEVICE_CONTROL_BOARD else
             "The dog door has lost its position (motor controller restarted?). It still opens for a dog, "
             "but won't close until it is calibrated (console `cal`).",
+        )
+        self._sustained(
+            NOTIFY_ARM_ID, bool(b.get("staying_put")) and b.get("position") == "known",
+            "Dog door only moves by its button",
+            f"The dog door is staying put: {b.get('staying_put')}. If a dog is outside, somebody has to let it in. "
+            "To use the door from here again, turn off 'Only move with the arm sensor working'.",
         )
         self._sustained(
             NOTIFY_SENSOR_ID, b.get("grideye_ok") is False,
@@ -296,6 +307,7 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
             raise HomeAssistantError(f"unknown command {command}")
         self._command_seq += 1
         seq = self._command_seq
+        finding = self._raw.get("position") == "unknown"  # it finds the open end first: that takes longer
         self._active_until = time.monotonic() + ACTIVE_AFTER_COMMAND_S
         attempts = OPEN_ATTEMPTS if command == "open" else 1
         last_err: Optional[Exception] = None
@@ -314,7 +326,8 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
                 await self.async_request_refresh()
                 if command != "stop":
                     pending = command == "close" and "waiting" in (body.get("reason") or "")
-                    self._schedule_verification(command, seq, PENDING_CLOSE_VERIFY_DELAYS if pending else COMMAND_VERIFY_DELAYS)
+                    slow = pending or finding
+                    self._schedule_verification(command, seq, PENDING_CLOSE_VERIFY_DELAYS if slow else COMMAND_VERIFY_DELAYS)
                 return
             reason = body.get("reason") or f"HTTP {status}"
             if status == 401:
@@ -471,6 +484,7 @@ class LocalBrainCoordinator(DataUpdateCoordinator):
             "door_uptime_s": b.get("uptime_s"),
             "door_device": b.get("device"),
             "door_engaged": b.get("engaged"),
+            "door_staying_put": b.get("staying_put"),
         }
 
     def start_streaming(self) -> None:  # interface parity with the cloud coordinator

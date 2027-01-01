@@ -133,6 +133,8 @@ seconds if the door wasn't reset, or type the door's key.
 | Auto open | switch | The door's own thermal-sensor auto-open (it opens when it sees a dog and closes after). The setting lives on the door; turn it on/off from HA automations to schedule it. Off stops automatic opening and closing; HA open/close still work |
 | Auto close | switch (config) | After a sensor-triggered open, close once the doorway has been clear for the hold time (only while Auto open is on) |
 | Obstruction detection | switch (config) | The thermal sensor blocks and reverses closing when the doorway isn't clear. Off leaves only the door motor's current limit |
+| Find its place after a power cut | switch (config) | Control board only. On (as it comes): when the power is back, the door opens all the way by itself to find its position, and closes again only if Auto open and Auto close are both on, or when told to. Off: it stays still, its state unknown, until you open or close it, somebody presses its button, or a dog wants out while Auto open is on. Even a close opens it all the way first |
+| Only move with the arm sensor working | switch (config) | Control board only, off as it comes. If the sensor that tells whether the arm is up fails, only the button on the door moves it. Home Assistant can't then, **not even to let a dog in**; you get a notification |
 | Hold open time | number (config), 3-600 s | How long the doorway must be clear before an auto-close |
 | Open position | number (config), 2.7-16.8 in | How far the door opens, in inches. With the control board, up to the door's full travel |
 | Presence threshold | number (config), 0.3-10 | Thermal score that means "a dog wants out" (lower = more sensitive) |

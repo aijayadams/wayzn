@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -31,6 +31,22 @@ async def async_setup_entry(
             LocalSettingSwitch(coordinator, entry, "auto_close", "Auto close", "mdi:door-closed-lock"),
             LocalSettingSwitch(coordinator, entry, "obstruction_detection", "Obstruction detection", "mdi:shield-check"),
         ])
+
+        # Only on a door that has them (the control board), whenever it first says so: it may be offline now, or get
+        # newer firmware later.
+        missing = {
+            "move_after_power_cut": ("Find its place after a power cut", "mdi:power-plug-battery"),
+            "need_arm_sensor": ("Only move with the arm sensor working", "mdi:arm-flex"),
+        }
+
+        @callback
+        def _add_new() -> None:
+            new = [key for key in missing if key in coordinator.settings]
+            if new:
+                async_add_entities([LocalSettingSwitch(coordinator, entry, key, *missing.pop(key)) for key in new])
+
+        _add_new()
+        entry.async_on_unload(coordinator.async_add_listener(_add_new))
         return
     async_add_entities(
         WayznDetectionCellSwitch(coordinator, entry, row, col)
@@ -124,7 +140,8 @@ class LocalSettingSwitch(LocalSettingEntity, SwitchEntity):
     Auto close: after a presence open, close once the doorway has been clear for the hold
     time (only while auto open is on). Obstruction detection: the Grid-EYE blocks and
     reverses closing; off leaves only the door's own motor-current limit, so the door logs
-    a warning.
+    a warning. Find its place after a power cut: off, the door stays still until somebody asks. Only move with the
+    arm sensor working: if that sensor fails, only the door's button moves it.
     """
 
     def __init__(self, coordinator, entry: ConfigEntry, key: str, name: str, icon: str) -> None:

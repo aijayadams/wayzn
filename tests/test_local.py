@@ -281,6 +281,55 @@ def test_arm_up_is_unknown_but_not_stale_and_raises_no_alert(hass, run, monkeypa
     assert c.settings == {"hold_s": 15} and not hass.service_calls
 
 
+STAYS = "it doesn't know where the door is. Open or Close finds out, by opening all the way first"
+
+
+def test_staying_put_after_a_power_cut_keeps_the_settings(hass, run, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(lc.time, "time", lambda: now[0])
+    st = _status("unknown", detail="position-unknown", position="unknown", staying_put=STAYS,
+                 settings={"move_after_power_cut": False}, **BOARD)
+    c = _coord(hass, {"/api/status": [st] * 3, "/api/settings": [(200, {"ok": True})]})
+    run(c.async_refresh())
+    assert c.data["state"] == "unknown" and not c.stale and not c.disengaged
+    run(c.async_set_settings({"move_after_power_cut": False}))  # it can be changed meanwhile
+    now[0] += 500
+    run(c.async_refresh())
+    run(hass.run_tasks())
+    said = [call for call in hass.service_calls if "wayzn_position_unknown" in str(call)]
+    assert len(said) == 1 and STAYS in str(said[0]), "the owner hears that it waits for them"
+
+
+def test_finding_the_open_end_first_gets_more_time(hass, run):
+    st = _status("unknown", position="unknown", staying_put=STAYS, **BOARD)
+    c = _coord(hass, {"/api/status": [st] * 3, "/api/open": [(200, {"ok": True})]})
+    run(c.async_refresh())
+    run(c.async_send_command("open"))
+    assert [h.delay for h in hass.loop.later] == list(lc.PENDING_CLOSE_VERIFY_DELAYS)
+
+
+def test_without_the_arm_sensor_the_state_stays_and_the_owner_hears(hass, run, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(lc.time, "time", lambda: now[0])
+    why = "the arm's sensor doesn't answer: only the door's button moves it"
+    c = _coord(hass, {"/api/status": [_status("closed", staying_put=why, **BOARD)] * 2
+                      + [_status("closed", staying_put=None, **BOARD)]})
+    run(c.async_refresh())
+    now[0] += 500
+    run(c.async_refresh())
+    run(hass.run_tasks())
+    assert c.data["state"] == "closed" and not c.stale
+    assert why in str(hass.service_calls) and c._alerts == {lc.NOTIFY_ARM_ID}
+    run(c.async_refresh())
+    assert not c._alerts
+
+
+def test_staying_put_with_an_old_status_is_stale(hass, run):
+    c = _coord(hass, {"/api/status": [_status("closed", age=20000, staying_put=STAYS, **BOARD)]})
+    run(c.async_refresh())
+    assert c.stale and c.data["state"] == "unknown"
+
+
 def test_arm_up_with_an_old_status_is_stale(hass, run):
     c = _coord(hass, {"/api/status": [_status("unknown", age=20000, **{**BOARD, "engaged": False})]})
     run(c.async_refresh())
